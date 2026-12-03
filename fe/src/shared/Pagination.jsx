@@ -36,7 +36,7 @@ function buildPageItems(page, totalPages) {
 }
 
 export default function Pagination({ page, totalPages, onChange }) {
-  if (totalPages <= 1) return null
+  if (!Number.isSafeInteger(totalPages) || totalPages <= 1) return null
 
   const atStart = page <= 0
   const atEnd = page + 1 >= totalPages

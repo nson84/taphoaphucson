@@ -14,6 +14,8 @@ import Pagination from '../../shared/Pagination'
 import KindFilterButtons from '../../shared/KindFilterButtons'
 import { KIND_FILTER_ALL, appendKindFilterQueryParams, customerSuggestUrl } from '../../shared/kindFilter'
 
+const PAGE_SIZE = 20
+
 export default function SummaryPage() {
   const navigate = useNavigate()
   const [draft, setDraft] = useState('')
@@ -33,7 +35,7 @@ export default function SummaryPage() {
     const params = new URLSearchParams({
       q: query,
       page: String(page),
-      size: '20',
+      size: String(PAGE_SIZE),
       sort: amountSort,
     })
     appendKindFilterQueryParams(params, kindFilter)
@@ -108,15 +110,15 @@ export default function SummaryPage() {
     navigate(`/customers/${customer.id}`)
   }
 
+  const totalPages = Number.isSafeInteger(summary?.totalPages)
+    ? summary.totalPages
+    : Math.ceil(summary?.customerCount / (summary?.size || PAGE_SIZE))
+
   return (
     <section className="panel summary-page">
       <div className="panel-head summary-page-head">
         <div>
           <h1 className="summary-page-title">Danh sách nợ &amp; ghi nợ</h1>
-          <p className="summary-page-sub muted">
-            Danh sách chỉ hiện khoản còn nợ. Ô tìm vẫn gợi ý cả khách hết nợ (=0) để mở lại hồ sơ.
-            Khoản đã trả chuyển sang Thùng rác (giữ 60 ngày), dù khách vẫn còn nợ khác.
-          </p>
         </div>
         <div className="panel-actions">
           <Link className="btn btn-create" to="/debts/new">
@@ -248,7 +250,7 @@ export default function SummaryPage() {
           </tbody>
         </table>
       </div>
-      {summary && <Pagination page={page} totalPages={summary.totalPages} onChange={setPage} />}
+      {summary && <Pagination page={page} totalPages={totalPages} onChange={setPage} />}
     </section>
   )
 }

@@ -22,7 +22,7 @@ export default function Layout() {
   const menuRef = useRef(null)
 
   const loadStockAlert = useCallback(() => {
-    api('/api/settings/inventory')
+    api('/api/settings/inventory', { inlineErrors: true })
       .then(setStockAlert)
       .catch(() => setStockAlert({ enabled: false, threshold: 10, lowStockCount: 0 }))
   }, [])

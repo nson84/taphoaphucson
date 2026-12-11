@@ -22,6 +22,7 @@
 - [x] `LoginPage` — popup ~80%, nền ảnh, eye password, accent MediumBlue
 - [x] `AuthContext` — login/logout (xóa token trước khi gọi logout API)
 - [x] `SettingsPage` — đổi PIN (+ backup/QR thuộc settings)
+- [x] Hồ sơ Tauri mới khởi tạo tài khoản `admin` / `123456`, chỉ yêu cầu đặt PIN. Đăng nhập vào hồ sơ đã có dữ liệu hoặc được phục hồi dùng tài khoản trong hồ sơ.
 - [x] Routes: `/login`, `/settings`
 
 ## Chưa có / nợ kỹ thuật

@@ -528,7 +528,10 @@ export default function PosPage() {
   const paidNum = active?.paidInput === '' || active?.paidInput == null
     ? due
     : Number(parseMoneyInput(active.paidInput)) || 0
-  const change = Math.max(0, paidNum - due)
+  const debtMode = (active?.paymentMethod || 'CASH') === 'DEBT'
+  const received = debtMode ? 0 : paidNum
+  const change = Math.max(0, received - due)
+  const remaining = Math.max(0, due - received)
   const itemCount = (active?.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0)
 
   const applyInvoiceList = useCallback((list) => {
@@ -1173,7 +1176,7 @@ export default function PosPage() {
       items: active.items.map((it) => ({
         productId: it.productId,
         qty: Number(it.qty) || 1,
-        productUnitId: it.unitId != null && Number(it.unitId) > 0 ? Number(it.unitId) : null,
+        productUnitId: it.unitId != null && Number(it.unitId) > 0 ? it.unitId : null,
         name: it.name,
         unitName: it.unitName,
         unitFactor: it.unitFactor,
@@ -1259,7 +1262,7 @@ export default function PosPage() {
             productId,
             qty,
             productUnitId: resolveSaleUnitId(p, it),
-            variantId: it.variantId != null && Number(it.variantId) > 0 ? Number(it.variantId) : null,
+            variantId: it.variantId != null && Number(it.variantId) > 0 ? it.variantId : null,
             unitPrice,
           }
         }),
@@ -1344,6 +1347,13 @@ export default function PosPage() {
   }
 
   const editing = active?.items.find((it) => it.lineId === editPriceLineId)
+  const cartEmpty = !active?.items.length
+  const noBarcodeButton = (
+    <button type="button" className="pos-add-nobarcode" onClick={() => setQuickOpen(true)}>
+      <Plus size={16} strokeWidth={2.5} aria-hidden />
+      Hàng không mã vạch
+    </button>
+  )
 
   return (
     <div className="pos-shell">
@@ -1552,6 +1562,7 @@ export default function PosPage() {
             </div>
           )}
           {error && <p className="pos-error">{error}</p>}
+          {!cartEmpty && <div className="pos-cart-tools">{noBarcodeButton}</div>}
           <div
             className="pos-cart-table-wrap"
             onMouseDown={() => {
@@ -1559,7 +1570,13 @@ export default function PosPage() {
               if (showSuggest) setShowSuggest(false)
             }}
           >
-            <table className="pos-cart-table">
+            {cartEmpty && (
+              <div className="pos-cart-empty">
+                <span>Quét mã hoặc tìm hàng để thêm vào hóa đơn</span>
+                {noBarcodeButton}
+              </div>
+            )}
+            <table className="pos-cart-table" hidden={cartEmpty}>
               <colgroup>
                 <col className="pos-col-del" />
                 <col className="pos-col-stt" />
@@ -1702,23 +1719,8 @@ export default function PosPage() {
                     </td>
                   </tr>
                 ))}
-                {(!active || active.items.length === 0) && (
-                  <tr>
-                    <td colSpan={7} className="pos-cart-empty">
-                      Quét mã hoặc tìm hàng để thêm vào hóa đơn
-                    </td>
-                  </tr>
-                )}
               </tbody>
             </table>
-            <button
-              type="button"
-              className="pos-add-nobarcode"
-              onClick={() => setQuickOpen(true)}
-            >
-              <Plus size={18} strokeWidth={2.5} aria-hidden />
-              Thêm hàng không có mã vạch
-            </button>
           </div>
 
           <NoBarcodePickerDialog
@@ -1901,73 +1903,80 @@ export default function PosPage() {
           </div>
         </section>
 
-        <aside className="pos-pay">
-          <div className="pos-pay-head">
-            <span className="pos-pay-head-user">{username || 'admin'}</span>
-            <span>{nowLabel}</span>
-          </div>
+        <aside className="pos-pay" aria-label="Thanh toán hóa đơn">
+          <div className="pos-pay-content">
+            <div className="pos-pay-head">
+              <span className="pos-pay-head-user">{username || 'admin'}</span>
+              <span>{nowLabel}</span>
+            </div>
 
-          <div className="pos-sum-row">
-            <span>
-              Tổng tiền hàng <em>({itemCount})</em>
-            </span>
-            <strong>{formatMoney(merchandise).replace(' đ', '')}</strong>
-          </div>
-          <div className="pos-sum-row">
-            <span>Giảm giá</span>
-            <input
-              className="pos-discount-input"
-              value={formatMoneyInput(String(active?.discount || 0))}
-              onChange={(e) =>
-                patchActive((inv) => ({
-                  ...inv,
-                  discount: Number(parseMoneyInput(e.target.value)) || 0,
-                }))
-              }
-            />
-          </div>
-          <div className="pos-sum-row pos-sum-due">
-            <span>Khách cần trả</span>
-            <strong>{formatMoney(due).replace(' đ', '')}</strong>
-          </div>
-          <div className="pos-sum-row">
-            <span>Khách thanh toán</span>
-            <input
-              className="pos-paid-input"
-              value={
-                active?.paidInput === '' || active?.paidInput == null
-                  ? formatMoneyInput(String(due))
-                  : formatMoneyInput(parseMoneyInput(active.paidInput))
-              }
-              onChange={(e) =>
-                patchActive((inv) => ({
-                  ...inv,
-                  paidInput: parseMoneyInput(e.target.value),
-                }))
-              }
-            />
-          </div>
-          <div className="pos-sum-row pos-sum-change">
-            <span>Tiền thừa trả khách</span>
-            <strong>{change > 0 ? formatMoney(change).replace(' đ', '') : ''}</strong>
-          </div>
+            <div className="pos-sum-row">
+              <span>
+                Tổng tiền hàng <em>({itemCount})</em>
+              </span>
+              <strong>{formatMoney(merchandise).replace(' đ', '')}</strong>
+            </div>
+            <div className="pos-sum-row">
+              <span>Giảm giá</span>
+              <input
+                className="pos-discount-input"
+                aria-label="Giảm giá"
+                inputMode="numeric"
+                value={formatMoneyInput(String(active?.discount || 0))}
+                onChange={(e) =>
+                  patchActive((inv) => ({
+                    ...inv,
+                    discount: Number(parseMoneyInput(e.target.value)) || 0,
+                  }))
+                }
+              />
+            </div>
+            <div className="pos-sum-row pos-sum-due">
+              <span>Tổng cần thu</span>
+              <strong>{formatMoney(due)}</strong>
+            </div>
+            <div className="pos-sum-row">
+              <span>Khách đưa</span>
+              <input
+                className="pos-paid-input"
+                aria-label="Số tiền khách đưa"
+                inputMode="numeric"
+                disabled={debtMode}
+                value={
+                  debtMode ? '0' : active?.paidInput === '' || active?.paidInput == null
+                    ? formatMoneyInput(String(due))
+                    : formatMoneyInput(parseMoneyInput(active.paidInput))
+                }
+                onChange={(e) =>
+                  patchActive((inv) => ({
+                    ...inv,
+                    paidInput: parseMoneyInput(e.target.value),
+                  }))
+                }
+              />
+            </div>
+            <div className={`pos-sum-row pos-sum-change${remaining > 0 ? ' is-outstanding' : ''}`}>
+              <span>{remaining > 0 ? 'Còn phải thu' : 'Tiền thừa trả khách'}</span>
+              <strong>{formatMoney(remaining || change)}</strong>
+            </div>
 
-          <div className="pos-pay-methods">
-            {[
-              ['CASH', 'Tiền mặt'],
-              ['TRANSFER', 'Chuyển khoản'],
-              ['DEBT', 'Nợ'],
-            ].map(([code, label]) => (
-              <label key={code} className="pos-pay-method">
-                <input
-                  type="radio"
-                  name={`pay-${activeKey}`}
-                  checked={(active?.paymentMethod || 'CASH') === code}
-                  onChange={() => selectPaymentMethod(code)}
-                />
-                {label}
-              </label>
-            ))}
+            <div className="pos-pay-methods">
+              {[
+                ['CASH', 'Tiền mặt'],
+                ['TRANSFER', 'Chuyển khoản'],
+                ['DEBT', 'Nợ'],
+              ].map(([code, label]) => (
+                <label key={code} className="pos-pay-method">
+                  <input
+                    type="radio"
+                    name={`pay-${activeKey}`}
+                    checked={(active?.paymentMethod || 'CASH') === code}
+                    onChange={() => selectPaymentMethod(code)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
           </div>
 
           <button

@@ -1,55 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { CircleAlert, CircleCheck, Info } from 'lucide-react'
 
 const ToastContext = createContext(null)
+const ToastItemsContext = createContext([])
 
 let toastId = 0
-
-const SUCCESS_COLORS = ['var(--success)', 'var(--accent)', 'var(--accent-2)']
-const FAIL_COLORS = ['var(--danger)', 'var(--muted)']
-
-function buildBurstParticles(type) {
-  const count = type === 'success' ? 28 : 18
-  const colors = type === 'success' ? SUCCESS_COLORS : FAIL_COLORS
-  return Array.from({ length: count }, (_, i) => {
-    const angle = type === 'success' ? (i / count) * 360 + (i % 3) * 7 : 70 + (i / count) * 40
-    const dist = type === 'success' ? 90 + (i % 5) * 29 : 64 + (i % 4) * 22
-    const rad = (angle * Math.PI) / 180
-    const x = Math.cos(rad) * dist
-    const y = type === 'success' ? Math.sin(rad) * dist : Math.abs(Math.sin(rad)) * dist + 38
-    return {
-      id: i,
-      x,
-      y: type === 'success' ? y : y,
-      rot: (i * 47) % 360,
-      delay: (i % 6) * 28,
-      size: type === 'success' ? 8 + (i % 4) * 2 : 6 + (i % 3) * 2,
-      color: colors[i % colors.length],
-      shape: type === 'success' ? (i % 3 === 0 ? 'star' : i % 3 === 1 ? 'rect' : 'dot') : i % 2 === 0 ? 'shard' : 'dot',
-    }
-  })
-}
-
-function ToastBurst({ type }) {
-  const particles = useMemo(() => buildBurstParticles(type), [type])
-  return (
-    <span className={`toast-burst toast-burst-${type}`} aria-hidden>
-      {particles.map((p) => (
-        <span
-          key={p.id}
-          className={`toast-burst-piece toast-burst-${p.shape}`}
-          style={{
-            '--tx': `${p.x}px`,
-            '--ty': `${p.y}px`,
-            '--rot': `${p.rot}deg`,
-            '--delay': `${p.delay}ms`,
-            '--size': `${p.size}px`,
-            '--color': p.color,
-          }}
-        />
-      ))}
-    </span>
-  )
-}
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
@@ -81,17 +36,51 @@ export function ToastProvider({ children }) {
     [notify, dismiss],
   )
 
+  useEffect(() => {
+    let pendingField = null
+    function onInvalid(event) {
+      const field = event.target
+      if (!field.form) return
+      event.preventDefault()
+      if (pendingField) return
+      pendingField = field
+      queueMicrotask(() => {
+        const invalid = pendingField
+        pendingField = null
+        if (!invalid.isConnected) return
+        invalid.focus()
+        invalid.scrollIntoView({ block: 'nearest' })
+        const fieldLabel = invalid.labels?.[0]
+        const label = invalid.getAttribute('aria-label') || fieldLabel?.querySelector('.field-label')?.textContent.trim()
+          || fieldLabel?.textContent.trim() || invalid.placeholder || 'Trường nhập'
+        const detail = invalid.validity.valueMissing ? 'Vui lòng điền hoặc chọn giá trị.' : 'Giá trị chưa đúng yêu cầu.'
+        value.error(`${label}: ${detail}`)
+      })
+    }
+    document.addEventListener('invalid', onInvalid, true)
+    return () => document.removeEventListener('invalid', onInvalid, true)
+  }, [value])
+
   return (
     <ToastContext.Provider value={value}>
-      {children}
-      <div className="toast-viewport" aria-live="polite" aria-relevant="additions">
-        {toasts.map((t) => (
+      <ToastItemsContext.Provider value={toasts}>
+        {children}
+        <ToastViewport />
+      </ToastItemsContext.Provider>
+    </ToastContext.Provider>
+  )
+}
+
+export function ToastViewport({ inDialog = false }) {
+  const toasts = useContext(ToastItemsContext)
+  const { dismiss } = useToast()
+  return (
+      <div className={`toast-viewport${inDialog ? ' toast-viewport-in-dialog' : ''}`} aria-live="polite" aria-relevant="additions">
+        {toasts.map((t) => {
+          const ToastIcon = t.type === 'success' ? CircleCheck : t.type === 'error' ? CircleAlert : Info
+          return (
           <div key={t.id} className={`toast toast-${t.type}`} role="status">
-            {(t.type === 'success' || t.type === 'error') && <ToastBurst type={t.type} />}
-            <span
-              className={`toast-mark toast-mark-${t.type === 'success' || t.type === 'error' ? t.type : 'info'}`}
-              aria-hidden
-            />
+            <ToastIcon className="toast-icon" size={18} aria-hidden />
             <span className="toast-message">{t.message}</span>
             <button
               type="button"
@@ -102,9 +91,9 @@ export function ToastProvider({ children }) {
               ×
             </button>
           </div>
-        ))}
+          )
+        })}
       </div>
-    </ToastContext.Provider>
   )
 }
 

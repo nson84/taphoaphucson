@@ -25,7 +25,7 @@ Bán hàng (POS): quét mã, giỏ hàng, thanh toán tiền mặt/CK/ghi nợ; 
 - [x] Nháp hóa đơn chưa thanh toán: auto-save `localStorage` (`taphoa-pos-state-v1`); mở POS hiện banner khôi phục; đóng tab có hàng → xác nhận rồi xóa nháp (không checkout); tắt app desktop → `ExitBackupDialog` nhắc số hóa đơn dở, vẫn 3 nút backup, **không** tạo hóa đơn MySQL
 - [x] Máy quét USB (keyboard wedge): quét được khi focus không ở ô tìm — thêm thẳng vào hóa đơn, không xổ gợi ý (trừ khi đang gõ ghi chú/khách/SL/giá…). Ô tìm đang focus: chuỗi **số** nhiều phím liên tiếp rất nhanh (≥3 gap &lt; ~35ms) mới coi là máy quét; **chỉ auto-thêm khi đủ 12–14 số** (EAN/UPC) — không auto ở 8 số để tránh gõ tay bị select cả ô rồi số tiếp theo xóa hết
 - [x] Gõ tay tên hoặc mã vạch trên ô tìm: luôn hiện gợi ý; Enter hoặc bấm dòng thì thêm vào hóa đơn
-- [x] Tìm nhanh `mã-(tên)`: gõ số rồi `-` → UI chèn `()` đặt con trỏ trong ngoặc (vd. `123-(bánh mì)`); gợi ý/Enter lọc **AND** tiền tố/mã chứa + tên chứa (`pos/posSearchQuery.js`)
+- [x] Tìm nhanh `mã-(tên)`: gõ số rồi bấm Space hoặc `-` để chèn `-()` và đặt con trỏ trong ngoặc. Gợi ý và Enter lọc theo cả mã chứa dãy số và tên chứa cụm từ (vd. `123-(bánh mì)`).
 - [x] Đóng/thanh toán tab đang làm: chọn tab còn lại theo **vị trí trong danh sách** — ưu tiên hóa đơn **liền trước** (bên trái); không còn bên trái thì chọn liền sau; key set trước `setInvoices`, focus ô tìm
 - [x] Tab hóa đơn POS kiểu KiotViet: tab chọn = nền trắng + chữ đậm nối xuống vùng bán; tab không chọn = chữ trắng trên nền xanh (không ghim, không gạch/line, không hoa anh đào)
 - [x] `SaleListPage` / `SaleDetailPage` / `SaleReportPage` — `/sales`, `/sales/:id`, `/sales/report`

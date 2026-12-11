@@ -616,7 +616,12 @@ export default function DebtFormPage() {
 
     const errors = validateForm(form)
     setFieldErrors(errors)
-    if (Object.keys(errors).length > 0) return
+    if (Object.keys(errors).length > 0) {
+      const formElement = e.currentTarget
+      toast.error(Object.values(errors)[0])
+      requestAnimationFrame(() => formElement.querySelector('[aria-invalid="true"], .field-invalid input, .field-invalid textarea')?.focus())
+      return
+    }
 
     setLoading(true)
     const parentName = encodeParentRef(

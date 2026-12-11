@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Plus, Printer, Search, Wallet, X } from 'lucide-react'
 import { api } from '../../shared/api'
+import { useToast } from '../../shared/ToastContext'
 import {
   AMOUNT_SORT_DESC,
   DATE_SORT_DESC,
@@ -39,6 +40,7 @@ function allocatePayAmount(unpaidDebts, amount) {
 }
 
 export default function CustomerDetailPage() {
+  const toast = useToast()
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -195,6 +197,7 @@ export default function CustomerDetailPage() {
         })
       }
       setCheckout(null)
+      toast.success('Đã thanh toán khoản nợ')
       const c = await api(`/api/customers/${id}`)
       setCustomer(c)
       // Trả hết mọi khoản → khách vào thùng rác (xem lịch sử đã trả)
@@ -203,6 +206,9 @@ export default function CustomerDetailPage() {
         return
       }
       await loadDebts()
+    } catch (error) {
+      toast.error(error.message || 'Không thể thanh toán khoản nợ')
+      throw error
     } finally {
       setBatchBusy(false)
     }
@@ -251,7 +257,11 @@ export default function CustomerDetailPage() {
         body: JSON.stringify({ pin }),
       })
       setConfirm(null)
+      toast.success('Đã mở lại khoản nợ')
       await Promise.all([loadCustomer(), loadDebts()])
+    } catch (error) {
+      toast.error(error.message || 'Không thể mở lại khoản nợ')
+      throw error
     } finally {
       setBusyId(null)
     }

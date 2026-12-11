@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { History } from 'lucide-react'
 import DatePicker from 'react-datepicker'
 import { api } from '../../shared/api'
-import { formatMoney } from '../../shared/format'
+import { aggregateRows, formatReportMoney as formatMoney } from './reportMoney'
 import { useToast } from '../../shared/ToastContext'
 import {
   acceptValidDateChange,
@@ -94,39 +94,6 @@ function yearRangeTo(y) {
 }
 
 /** Gom byDay → tháng (YYYY-MM) hoặc năm (YYYY). */
-function aggregateRows(byDay, group) {
-  const rows = byDay || []
-  if (group === GROUP.DAY) {
-    return rows.map((r) => ({
-      key: r.date,
-      label: r.date,
-      revenue: Number(r.revenue) || 0,
-      cost: Number(r.cost) || 0,
-      profit: Number(r.profit) || 0,
-      saleCount: Number(r.saleCount) || 0,
-    }))
-  }
-  const map = new Map()
-  for (const r of rows) {
-    const key = group === GROUP.MONTH ? String(r.date).slice(0, 7) : String(r.date).slice(0, 4)
-    if (!key) continue
-    const prev = map.get(key) || {
-      key,
-      label: key,
-      revenue: 0,
-      cost: 0,
-      profit: 0,
-      saleCount: 0,
-    }
-    prev.revenue += Number(r.revenue) || 0
-    prev.cost += Number(r.cost) || 0
-    prev.saleCount += Number(r.saleCount) || 0
-    prev.profit = prev.revenue - prev.cost
-    map.set(key, prev)
-  }
-  return Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key))
-}
-
 function formatPeriodLabel(key, group) {
   if (group === GROUP.DAY) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key)

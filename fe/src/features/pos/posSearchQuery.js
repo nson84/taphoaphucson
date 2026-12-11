@@ -26,7 +26,7 @@ export function parsePosSearchQuery(raw) {
 }
 
 /**
- * Khi gõ `-` sau dãy số → chèn `()` và đặt con trỏ vào trong ngoặc.
+ * Khi gõ Space hoặc `-` sau dãy số → chèn `-()` và đặt con trỏ trong ngoặc.
  * @param {string} prev
  * @param {string} next
  * @returns {{ value: string, caret: number|null } | null} null = không đổi gì đặc biệt
@@ -36,11 +36,8 @@ export function applyBarcodeNameShortcut(prev, next) {
   const n = String(next ?? '')
   if (n === p) return null
 
-  // Gõ thêm `-` ngay sau mã số (chưa có ngoặc)
-  const justDash = n.match(/^(\d+)-$/)
-  if (justDash && /^\d*$/.test(p.trim()) && n.length === p.length + 1) {
-    const digits = justDash[1]
-    return { value: `${digits}-()`, caret: digits.length + 2 }
+  if (/^\d+$/.test(p) && (n === `${p} ` || n === `${p}-`)) {
+    return { value: `${p}-()`, caret: p.length + 2 }
   }
 
   // Dán dạng `123-text` (không ngoặc) → chuẩn hóa thành `123-(text)`

@@ -469,23 +469,31 @@ export default function ProductFormPage() {
   async function save(e) {
     e.preventDefault()
     setError('')
-    if (!form.name.trim() || !form.category.trim()) {
-      setError('Chọn nhóm hàng và nhập tên hàng')
+    const element = e.currentTarget
+    function invalid(message, selector) {
+      element.querySelector(selector)?.focus()
+      setError(message)
+      toast.error(message)
+    }
+    if (!form.category.trim() || !form.name.trim()) {
+      if (!form.category.trim()) invalid('Vui lòng chọn nhóm hàng', '.category-select-trigger')
+      else invalid('Vui lòng nhập tên hàng', '[name=productName]')
       return
     }
     if (!noBarcode && !form.barcode.trim()) {
-      setError('Nhập mã vạch hoặc chọn «Không có mã vạch»')
+      invalid('Nhập mã vạch hoặc chọn «Không có mã vạch»', '[name=barcode]')
       return
     }
     const sell = Number(parseMoneyInput(form.sellPrice)) || 0
     if (!isSellPriceValid(sell)) {
-      setError(sellPriceError(sell))
+      invalid(sellPriceError(sell), '[name=sellPrice]')
       return
     }
     for (const u of form.extras.filter((x) => x.name.trim())) {
       const sp = Number(parseMoneyInput(u.sellPrice)) || 0
       if (!isSellPriceValid(sp)) {
         setError(`Đơn vị «${u.name}»: ${sellPriceError(sp)}`)
+        toast.error(`Đơn vị «${u.name}»: ${sellPriceError(sp)}`)
         return
       }
     }
@@ -493,6 +501,7 @@ export default function ProductFormPage() {
       const sp = Number(parseMoneyInput(v.sellPrice)) || 0
       if (!isSellPriceValid(sp)) {
         setError(`Kiểu «${v.name}»: ${sellPriceError(sp)}`)
+        toast.error(`Kiểu «${v.name}»: ${sellPriceError(sp)}`)
         return
       }
     }
@@ -538,6 +547,7 @@ export default function ProductFormPage() {
       }
     } catch (err) {
       setError(err.message)
+      toast.error(err.message)
     } finally {
       setBusy(false)
     }
@@ -595,6 +605,7 @@ export default function ProductFormPage() {
             <label>
               Mã vạch
               <input
+                name="barcode"
                 ref={barcodeInputRef}
                 value={form.barcode}
                 onChange={(e) => setForm((f) => ({ ...f, barcode: e.target.value }))}
@@ -639,6 +650,7 @@ export default function ProductFormPage() {
             <label className="product-form-span2">
               Tên hàng
               <input
+                name="productName"
                 value={form.name}
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder="Bắt buộc"
@@ -665,6 +677,7 @@ export default function ProductFormPage() {
             <label>
               Giá bán (đơn vị cơ bản)
               <input
+                name="sellPrice"
                 value={formatMoneyInput(form.sellPrice)}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, sellPrice: parseMoneyInput(e.target.value) }))
@@ -718,6 +731,7 @@ export default function ProductFormPage() {
                         toast.success('Đã xóa ảnh')
                       } catch (err) {
                         setError(err.message)
+                        toast.error(err.message)
                       }
                     }
                   }}

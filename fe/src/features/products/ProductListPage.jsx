@@ -595,7 +595,7 @@ export default function ProductListPage() {
             })}
             {(!data.content || data.content.length === 0) && (
               <tr>
-                <td colSpan={9}>Chưa có hàng hóa</td>
+                <td colSpan={10}>Chưa có hàng hóa</td>
               </tr>
             )}
           </tbody>

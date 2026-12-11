@@ -1,10 +1,13 @@
+import { getToken } from './api'
+import { tauriInvoke } from './tauriApi'
+
 /** Khổ in nhiệt (micron): 1mm = 1000 micron. */
 const RECEIPT_WIDTH_MM = 58
 const RECEIPT_CSS_WIDTH_MM = 56
 
 /**
  * Đo chiều cao thực của .receipt → pageSize cho máy in nhiệt.
- * Tắt zoom xem trước khi đo (tránh Electron cắt giấy theo viewport / A4).
+ * Tắt zoom xem trước khi đo (tránh trình in cắt giấy theo viewport / A4).
  */
 export function measureReceiptPageSize() {
   const el =
@@ -41,13 +44,10 @@ function waitPaint() {
 export async function printReceipt() {
   await waitPaint()
   const pageSize = measureReceiptPageSize()
-  const desktop = typeof window !== 'undefined' ? window.taphoaDesktop : null
-  if (desktop?.canSilentPrint && typeof desktop.printSilent === 'function') {
-    const result = await desktop.printSilent({ pageSize })
-    if (!result?.success) {
-      throw new Error(result?.failureReason || 'In thất bại')
-    }
-    return { silent: true, deviceName: result.deviceName || '', pageSize }
+  const invoke = tauriInvoke()
+  if (invoke) {
+    await invoke('preview_print_receipt', { token: getToken() || '', ...pageSize })
+    return { silent: true, deviceName: '', pageSize }
   }
   window.print()
   return { silent: false, pageSize }

@@ -95,16 +95,13 @@ export default function TrashPage() {
   }
 
   return (
-    <section className="panel">
-      <Link className="form-back" to="/">
-        ← Quay lại danh sách nợ &amp; ghi nợ
-      </Link>
-      <h1>Thùng rác</h1>
-      <p className="muted">
-        Khoản đã trả được giữ ở đây 60 ngày, kể cả khi khách vẫn còn khoản khác — phần còn nợ nằm ở
-        danh sách nợ &amp; ghi nợ. Quá hạn hệ thống chỉ xóa các khoản đã trả; thông tin khách hàng vẫn
-        được giữ.
-      </p>
+    <section className="panel trash-page">
+      <header className="trash-heading">
+        <h1 className="page-title">Thùng rác</h1>
+        <Link className="form-back form-back--compact" to="/">
+          ← Quay lại danh sách nợ &amp; ghi nợ
+        </Link>
+      </header>
       {summary && (
         <div className="stat-row">
           <div className="stat">

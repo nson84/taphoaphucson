@@ -20,13 +20,9 @@ Nguồn sự thật cho màn hình. Cập nhật khi thêm/đổi/xóa route.
 | `/sales` | SaleListPage | private | [features/sales.md](features/sales.md) |
 | `/sales/report` | SaleReportPage | private | [features/sales.md](features/sales.md) |
 | `/sales/:id` | SaleDetailPage | private | [features/sales.md](features/sales.md) |
-| `/cards` | CardShopPage (+ PIN gate) | private | [features/cards.md](features/cards.md) |
-| `/cards/admin` | CardAdminPage | private | [features/cards.md](features/cards.md) |
-| `/cards/orders/:reference` | CardOrderPage | private | [features/cards.md](features/cards.md) |
-| `/cards/demo-pay/:reference` | CardDemoPayPage | private | [features/cards.md](features/cards.md) |
 | `/error/401` | UnauthorizedPage | public | [features/error.md](features/error.md) |
 | `/error/403` | ForbiddenPage | public | [features/error.md](features/error.md) |
 | `/error/404` | NotFoundPage | public | [features/error.md](features/error.md) |
 | `/error/500` | ServerErrorPage | public | [features/error.md](features/error.md) |
 
-**Nav chính:** Tổng hợp (`/`), Bán hàng (`/pos`), Hàng hóa (`/products`), Mua thẻ (`/cards`). Lịch sử bán / báo cáo trong POS hoặc menu. Thùng rác + Cài đặt trong menu user.
+**Nav chính:** Tổng hợp (`/`), Bán hàng (`/pos`), Hàng hóa (`/products`). Lịch sử bán / báo cáo trong POS hoặc menu. Thùng rác + Cài đặt trong menu user.

@@ -12,6 +12,11 @@ Base: `/api` (dev proxy Vite → `:8080`).
 | POST | `/api/auth/logout` | public (permitAll) | No-op JWT; client xóa token |
 | POST | `/api/profile/pin/verify` | JWT | Verify PIN |
 | PUT | `/api/profile/pin` | JWT | Đổi PIN |
+| PUT | `/api/profile/password` | JWT | Đổi mật khẩu bằng `currentPassword` và `newPassword`. Mật khẩu mới cần ít nhất 6 ký tự, tối đa 72 byte UTF-8. |
+
+Khi bật `APP_BACKUP_WEB_R2_ENABLED=true` trên web dev Windows, `GET /api/settings/backup/r2` trả trạng thái và thông tin công khai của cấu hình, không trả Secret Access Key. `PUT /api/settings/backup/r2` nhận `credentials` gồm `account`, `bucket`, `accessKeyId`, `secretAccessKey`. Hai endpoint yêu cầu JWT. PUT lưu cấu hình bằng DPAPI. Có thể để trống secret nếu giữ nguyên Account ID và Access Key ID. Kiểm tra R2 dùng endpoint riêng.
+
+`POST /api/settings/backup/r2/test` yêu cầu JWT và dùng cấu hình đã lưu để ghi, tải lại, so sánh và dọn một tệp mẫu dưới `phuc-son/connection-tests/`.
 
 ## Summary
 
@@ -53,16 +58,6 @@ Base: `/api` (dev proxy Vite → `:8080`).
 | GET/PUT | `/api/settings/bank-qr` | JWT | Cấu hình QR ngân hàng |
 | POST | `/api/customers/{id}/debt-qr` | JWT | Tạo QR trả nợ |
 | POST | `/api/debt-qr/{id}/mark-used` | JWT | Đánh dấu đã dùng |
-
-## Cards / VTCPay
-
-| Method | Path | Auth | Mô tả |
-|:---|:---|:---|:---|
-| GET | `/api/card-products` | JWT | Sản phẩm thẻ |
-| GET/POST… | `/api/card-orders/**` | JWT | Đơn thẻ, fulfill, simulate-pay |
-| POST | `/api/payments/vtcpay/ipn` | public | IPN |
-| GET | `/api/payments/vtcpay/return` | public | Return URL |
-| GET | `/api/payments/vtcpay/config` | JWT | Config |
 
 ## Products
 

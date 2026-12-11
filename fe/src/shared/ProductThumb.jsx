@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { getToken } from './api'
+import { api } from './api'
 
-/** Thumbnail sản phẩm / kiểu dáng: fetch ảnh có JWT; không có ảnh → placeholder thống nhất. */
+/** Thumbnail sản phẩm / kiểu dáng: đọc ảnh từ hồ sơ cục bộ; không có ảnh → placeholder thống nhất. */
 export default function ProductThumb({
   productId,
   hasImage,
@@ -22,27 +22,19 @@ export default function ProductThumb({
       return undefined
     }
     let alive = true
-    let objectUrl
     ;(async () => {
       try {
-        const token = getToken()
         const path = variantId
           ? `/api/products/${productId}/variants/${variantId}/image`
           : `/api/products/${productId}/image`
-        const res = await fetch(path, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        })
-        if (!res.ok) return
-        const blob = await res.blob()
-        objectUrl = URL.createObjectURL(blob)
-        if (alive) setSrc(objectUrl)
+        const dataUrl = await api(path)
+        if (alive) setSrc(dataUrl)
       } catch {
         // giữ placeholder
       }
     })()
     return () => {
       alive = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [productId, hasImage, variantId])
 

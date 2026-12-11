@@ -1,0 +1,7 @@
+# Cấu hình Cloudflare R2 tại Cài đặt → Sao lưu và phục hồi.
+# Mẫu này chỉ ghi tên trường. Nhập khóa trực tiếp trong ứng dụng.
+# S3 API Endpoint: https://<account-id>.r2.cloudflarestorage.com
+
+Bucket = <ten-bucket>
+Access Key ID = <access-key-id>
+Secret Access Key = <secret-access-key>

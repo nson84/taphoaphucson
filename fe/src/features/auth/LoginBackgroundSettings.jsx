@@ -2,6 +2,7 @@ import { useState } from 'react'
 import defaultBackground from '../../assets/login-mountain-lake.png'
 import { saveLoginBackground, useBackgroundUrl, useLoginBackground } from './loginBackground'
 import InlineError from '../../shared/InlineError'
+import './LoginPage.css'
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const MAX_IMAGE_SIZE = 12 * 1024 * 1024
@@ -60,7 +61,7 @@ export default function LoginBackgroundSettings() {
         <h2 className="form-section-title">Ảnh nền đăng nhập</h2>
         <label className="field">
           <span className="field-label">Chọn ảnh nền</span>
-          <input type="file" accept={IMAGE_TYPES.join(',')} onChange={chooseImage} disabled={loading || busy} />
+          <input className="login-background-file" type="file" accept={IMAGE_TYPES.join(',')} onChange={chooseImage} disabled={loading || busy} />
         </label>
         <p className="muted">Ảnh PNG, JPG hoặc WebP tối đa 12 MB. Ảnh được lưu trên trình duyệt hoặc ứng dụng này.</p>
         <img className="login-background-preview" src={previewUrl} alt="Xem trước ảnh nền đăng nhập" />

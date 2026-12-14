@@ -5,6 +5,26 @@
   background: #244d4a var(--login-background, url('../../assets/login-mountain-lake.png')) 60% center / cover no-repeat;
 }
 
+.login-background-file::file-selector-button {
+  margin-inline-end: var(--space-3);
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+}
+
+.login-background-file:enabled::file-selector-button {
+  cursor: pointer;
+}
+
+.login-background-file:enabled::file-selector-button:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
 .login-background-preview {
   display: block;
   width: min(100%, 42rem);

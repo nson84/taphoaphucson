@@ -102,10 +102,10 @@ fn referenced_images(db: &Connection) -> ResultBox<BTreeSet<String>> {
     Ok(names)
 }
 
-fn verified_database(path: &Path, expected_schema: i64) -> ResultBox<Connection> {
+fn verified_database(path: &Path, supported_schemas: &std::ops::RangeInclusive<i64>) -> ResultBox<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != expected_schema {
+    if !supported_schemas.contains(&version) {
         return Err(stage_error("Phiên bản cơ sở dữ liệu không phù hợp").into());
     }
     backup_db::verify(&db)?;
@@ -253,7 +253,7 @@ fn extract_bundle(
     profile: &mut Profile,
     store_id: Uuid,
     limit: u64,
-    expected_schema: i64,
+    supported_schemas: &std::ops::RangeInclusive<i64>,
 ) -> ResultBox<()> {
     let mut marker = [0; BUNDLE_MAGIC.len()];
     input.read_exact(&mut marker)?;
@@ -298,7 +298,7 @@ fn extract_bundle(
                 return Err(stage_error("Bản sao lưu thiếu cơ sở dữ liệu").into());
             }
             profile.write_member(&mut input, db_path.clone(), length, digest)?;
-            expected_images = referenced_images(&verified_database(&db_path, expected_schema)?)?;
+            expected_images = referenced_images(&verified_database(&db_path, supported_schemas)?)?;
             if expected_images.len() + 1 != count as usize {
                 return Err(stage_error("Danh sách ảnh không khớp cơ sở dữ liệu").into());
             }
@@ -338,7 +338,7 @@ pub(crate) fn create_bundle(
     let snapshot_path = scratch.join(format!(".db-{}", Uuid::new_v4().simple()));
     backup_db::snapshot(db, &snapshot_path, Duration::from_secs(30))?;
     let snapshot = PlainSnapshot(snapshot_path);
-    let names = referenced_images(&verified_database(&snapshot.0, expected_schema)?)?;
+    let names = referenced_images(&verified_database(&snapshot.0, &(expected_schema..=expected_schema))?)?;
     let mut members = Vec::with_capacity(names.len() + 1);
     let mut remaining = limit
         .checked_sub(BUNDLE_HEADER_LEN)
@@ -393,7 +393,7 @@ pub(crate) fn create_bundle(
         store_id,
         key,
         limit,
-        expected_schema,
+        expected_schema..=expected_schema,
     )?;
     fs::hard_link(archive.payload(), destination)?;
     Ok(())
@@ -406,7 +406,7 @@ fn restore_bundle_inner(
     store_id: Uuid,
     key: &[u8; 32],
     limit: u64,
-    expected_schema: i64,
+    supported_schemas: std::ops::RangeInclusive<i64>,
 ) -> ResultBox<Profile> {
     let staging = StagedDirectory::new(scratch)?;
     {
@@ -418,12 +418,12 @@ fn restore_bundle_inner(
     if payload.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
         let mut decoder = GzDecoder::new(payload);
         let mut bounded = (&mut decoder).take(limit.saturating_add(1));
-        extract_bundle(&mut bounded, &mut profile, store_id, limit, expected_schema)?;
+        extract_bundle(&mut bounded, &mut profile, store_id, limit, &supported_schemas)?;
         if bounded.limit() == 0 || !decoder.into_inner().fill_buf()?.is_empty() {
             return Err(stage_error("Bản nén vượt giới hạn hoặc có dữ liệu thừa").into());
         }
     } else {
-        extract_bundle(payload, &mut profile, store_id, limit, expected_schema)?;
+        extract_bundle(payload, &mut profile, store_id, limit, &supported_schemas)?;
     }
     Ok(profile)
 }
@@ -436,7 +436,7 @@ pub(crate) fn restore_bundle(
     store_id: Uuid,
     key: &[u8; 32],
     limit: u64,
-    expected_schema: i64,
+    supported_schemas: std::ops::RangeInclusive<i64>,
 ) -> ResultBox<()> {
     restore_bundle_inner(
         archive,
@@ -445,7 +445,7 @@ pub(crate) fn restore_bundle(
         store_id,
         key,
         limit,
-        expected_schema,
+        supported_schemas,
     )?
     .retained = true;
     Ok(())
@@ -550,8 +550,9 @@ mod tests {
 
     const KEY: [u8; 32] = [42; 32];
     const LIMIT: u64 = 4 * 1024 * 1024;
+    const SCHEMA: i64 = crate::MIGRATIONS.len() as i64;
 
-    fn setup_bundle() -> (PathBuf, Connection) {
+    fn setup_bundle(schema: i64) -> (PathBuf, Connection) {
         let directory =
             std::env::temp_dir().join(format!("pst-assets-{}", Uuid::new_v4().simple()));
         fs::create_dir(&directory).unwrap();
@@ -559,7 +560,7 @@ mod tests {
         fs::write(directory.join("images/product-1.png"), b"fixture product").unwrap();
         fs::write(directory.join("images/variant-1.webp"), b"fixture variant").unwrap();
         let mut db = Connection::open_in_memory().unwrap();
-        crate::migrate(&mut db).unwrap();
+        crate::apply_migrations(&mut db, &crate::MIGRATIONS[..schema as usize]).unwrap();
         db.execute_batch(
             "INSERT INTO products (id,name,barcode,cost_price,sell_price,image_filename,created_at,updated_at)
              VALUES (1,'Hàng thử','01',0,50000,'product-1.png','2026-01-01','2026-01-01');
@@ -579,7 +580,7 @@ mod tests {
 
     #[test]
     fn image_bundle_restores_exact_referenced_assets_and_requires_new_stage() {
-        let (directory, db) = setup_bundle();
+        let (directory, db) = setup_bundle(3);
         let image_root = directory.join("images");
         let archive = directory.join("fixture.backup");
         let store = Uuid::new_v4();
@@ -607,14 +608,14 @@ mod tests {
         .is_err());
         let stage = directory.join("restored");
         assert!(
-            restore_bundle(&archive, &directory, &stage, Uuid::new_v4(), &KEY, LIMIT, 3).is_err()
+            restore_bundle(&archive, &directory, &stage, Uuid::new_v4(), &KEY, LIMIT, 3..=SCHEMA).is_err()
         );
-        assert!(restore_bundle(&archive, &directory, &stage, store, &[33; 32], LIMIT, 3).is_err());
-        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 99).is_err());
+        assert!(restore_bundle(&archive, &directory, &stage, store, &[33; 32], LIMIT, 3..=SCHEMA).is_err());
+        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 99..=99).is_err());
         assert!(!stage.exists());
         clear_source_images(&directory);
-        restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 3).unwrap();
-        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 3).is_err());
+        restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 3..=SCHEMA).unwrap();
+        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, LIMIT, 3..=SCHEMA).is_err());
         assert_eq!(
             fs::read(stage.join("product-images/product-1.png")).unwrap(),
             b"fixture product"
@@ -623,7 +624,13 @@ mod tests {
             fs::read(stage.join("product-images/variant-1.webp")).unwrap(),
             b"fixture variant"
         );
-        let restored = verified_database(&stage.join(DATABASE_NAME), 3).unwrap();
+        let restored = verified_database(&stage.join(DATABASE_NAME), &(3..=SCHEMA)).unwrap();
+        assert_eq!(referenced_images(&restored).unwrap().len(), 2);
+        drop(restored);
+        let mut restored = Connection::open(stage.join(DATABASE_NAME)).unwrap();
+        crate::migrate(&mut restored).unwrap();
+        let version: i64 = restored.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, SCHEMA);
         assert_eq!(referenced_images(&restored).unwrap().len(), 2);
         drop(restored);
         assert_eq!(directory.read_dir().unwrap().count(), 2);
@@ -642,7 +649,7 @@ mod tests {
 
     #[test]
     fn rejects_missing_or_unsafe_images_without_creating_an_archive() {
-        let (directory, db) = setup_bundle();
+        let (directory, db) = setup_bundle(SCHEMA);
         let image_root = directory.join("images");
         let archive = directory.join("fixture.backup");
         let store = Uuid::new_v4();
@@ -655,7 +662,7 @@ mod tests {
             store,
             &KEY,
             LIMIT,
-            3
+            SCHEMA
         )
         .is_err());
         for name in [
@@ -675,7 +682,7 @@ mod tests {
                 store,
                 &KEY,
                 LIMIT,
-                3
+                SCHEMA
             )
             .is_err());
         }
@@ -687,7 +694,7 @@ mod tests {
 
     #[test]
     fn authenticated_archive_with_bad_inner_image_hash_is_rejected() {
-        let (directory, db) = setup_bundle();
+        let (directory, db) = setup_bundle(SCHEMA);
         let archive = directory.join("fixture.backup");
         let store = Uuid::new_v4();
         create_bundle(
@@ -698,7 +705,7 @@ mod tests {
             store,
             &KEY,
             LIMIT,
-            3,
+            SCHEMA,
         )
         .unwrap();
         let mut payload = Vec::new();
@@ -711,7 +718,7 @@ mod tests {
         let stage = directory.join("restored");
         let small_limit = decoded.len() as u64 - 1;
         assert!((payload.len() as u64) < small_limit);
-        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, small_limit, 3).is_err());
+        assert!(restore_bundle(&archive, &directory, &stage, store, &KEY, small_limit, SCHEMA..=SCHEMA).is_err());
         assert!(!stage.exists());
         payload.push(0);
         let trailing = directory.join("trailing.backup");
@@ -722,7 +729,7 @@ mod tests {
             LIMIT,
         )
         .unwrap();
-        assert!(restore_bundle(&trailing, &directory, &stage, store, &KEY, LIMIT, 3).is_err());
+        assert!(restore_bundle(&trailing, &directory, &stage, store, &KEY, LIMIT, SCHEMA..=SCHEMA).is_err());
         assert!(!stage.exists());
         fs::remove_file(trailing).unwrap();
         let legacy = directory.join("legacy.backup");
@@ -735,7 +742,7 @@ mod tests {
         .unwrap();
         let legacy_stage = directory.join("old");
         drop(
-            restore_bundle_inner(&legacy, &directory, &legacy_stage, store, &KEY, LIMIT, 3)
+            restore_bundle_inner(&legacy, &directory, &legacy_stage, store, &KEY, LIMIT, SCHEMA..=SCHEMA)
                 .unwrap(),
         );
         assert!(!legacy_stage.exists());
@@ -746,7 +753,7 @@ mod tests {
         let bad = directory.join("bad.backup");
         backup_crypto::encrypt(payload.as_slice(), File::create(&bad).unwrap(), &KEY, LIMIT)
             .unwrap();
-        assert!(restore_bundle(&bad, &directory, &stage, store, &KEY, LIMIT, 3).is_err());
+        assert!(restore_bundle(&bad, &directory, &stage, store, &KEY, LIMIT, SCHEMA..=SCHEMA).is_err());
         assert!(!stage.exists());
         assert_eq!(directory.read_dir().unwrap().count(), 3);
         clear_source_images(&directory);
@@ -773,12 +780,12 @@ mod tests {
         create(&source, &directory, &archive, store, &key, limit).unwrap();
         let raw = fs::read(&archive).unwrap();
         assert!(!raw.windows(15).any(|window| window == b"SQLite format 3"));
-        assert!(restore(&archive, &restored, store, &[9; 32], limit, 3).is_err());
-        assert!(restore(&archive, &restored, Uuid::new_v4(), &key, limit, 3).is_err());
+        assert!(restore(&archive, &restored, store, &[9; 32], limit, SCHEMA).is_err());
+        assert!(restore(&archive, &restored, Uuid::new_v4(), &key, limit, SCHEMA).is_err());
         assert!(restore(&archive, &restored, store, &key, limit, 99).is_err());
         assert!(!restored.exists());
-        restore(&archive, &restored, store, &key, limit, 3).unwrap();
-        assert!(restore(&archive, &restored, store, &key, limit, 3).is_err());
+        restore(&archive, &restored, store, &key, limit, SCHEMA).unwrap();
+        assert!(restore(&archive, &restored, store, &key, limit, SCHEMA).is_err());
         let db = Connection::open_with_flags(&restored, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let name: String = db
             .query_row("SELECT name FROM customers WHERE id=9", [], |row| {

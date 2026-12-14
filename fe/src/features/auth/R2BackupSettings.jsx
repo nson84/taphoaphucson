@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
 import { ToastViewport, useToast } from '../../shared/ToastContext'
+import InlineError from '../../shared/InlineError'
 
 export default function R2BackupSettings() {
   const toast = useToast()
@@ -129,7 +130,7 @@ export default function R2BackupSettings() {
               {saved?.accessKeyId && <small className="muted">Để trống để giữ khóa bí mật đã lưu nếu endpoint và Access Key ID giữ nguyên.</small>}
             </label>
           </fieldset>
-          {error && <p className="error" role="alert">{error}</p>}
+          {error && <InlineError className="error" role="alert">{error}</InlineError>}
           <div className="form-actions">
             <button type="button" className="ghost" disabled={busy} onClick={() => { setError(''); setEditing(false) }}>Hủy</button>
             <button type="submit" disabled={busy}>
@@ -139,7 +140,7 @@ export default function R2BackupSettings() {
         </form>
         </R2ConfigDialog>
       )}
-      {!editing && error && <p className="error" role="alert">{error}</p>}
+      {!editing && error && <InlineError className="error" role="alert">{error}</InlineError>}
       {message && <p className="success" role="status">{message}</p>}
     </section>
   )

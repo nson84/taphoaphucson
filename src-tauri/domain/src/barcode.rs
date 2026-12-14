@@ -11,6 +11,11 @@ fn check_digit(body: &[u8]) -> u8 {
     ((10 - sum % 10) % 10) as u8
 }
 
+/// Catalog codes use digits only, independently of GTIN length or checksum.
+pub fn is_numeric_code(code: &str) -> bool {
+    !code.is_empty() && code.bytes().all(|digit| digit.is_ascii_digit())
+}
+
 /// Validate a numeric GTIN. Preserve leading zeros.
 pub fn is_valid_gtin(code: Option<&str>) -> bool {
     let Some(code) = code else { return false };
@@ -35,6 +40,16 @@ pub fn ean13_from_prefix12(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_numeric_catalog_codes_without_requiring_gtin() {
+        for code in ["00123", "3017620422004", "8934572070012"] {
+            assert!(is_numeric_code(code), "{code}");
+        }
+        for code in ["", "SP023586", "12A34", "12 34", "１２３"] {
+            assert!(!is_numeric_code(code), "{code}");
+        }
+    }
 
     #[test]
     fn matches_catalog_examples() {

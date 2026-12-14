@@ -17,13 +17,13 @@ export const PARENT_REF_TYPES = [
   { value: 'WORKPLACE', label: 'Xưởng', short: 'xưởng', prefix: 'Xưởng: ' },
 ]
 
-/** Vai trò khi ghi nợ công ty (cũng lưu trong parentName). */
+/** Vai trò khi ghi nợ xưởng. Giữ tiền tố lưu trữ để nhận diện hồ sơ đã có. */
 export const COMPANY_REF_TYPES = [
-  { value: 'COMPANY_OWNER', label: 'Chủ công ty', short: 'chủ công ty', prefix: 'Chủ công ty: ' },
+  { value: 'COMPANY_OWNER', label: 'Chủ xưởng', short: 'chủ xưởng', prefix: 'Chủ công ty: ' },
   {
     value: 'COMPANY_STAFF',
-    label: 'Nhân viên công ty',
-    short: 'nhân viên công ty',
+    label: 'Nhân viên xưởng',
+    short: 'nhân viên xưởng',
     prefix: 'Nhân viên công ty: ',
   },
 ]
@@ -74,7 +74,8 @@ function parseParentRefOnce(stored) {
 
   for (const t of PARSE_ORDER) {
     const head = t.prefix.replace(/:\s*$/, '')
-    const re = new RegExp(`^${escapeRegExp(head)}\\s*:\\s*(.*)$`, 'i')
+    const heads = [head, t.label].map(escapeRegExp).join('|')
+    const re = new RegExp(`^(?:${heads})\\s*:\\s*(.*)$`, 'i')
     const match = raw.match(re)
     if (match) {
       return { type: t.value, name: (match[1] || '').trim() }
@@ -149,14 +150,12 @@ export function stripParentRefNameInput(type, name) {
   const meta = parentRefMeta(type)
   const label = (meta.label || '').trim()
   const short = (meta.short || '').trim()
+  const storedHead = meta.prefix.replace(/:\s*$/, '')
   // Gõ "Xưởng Kính" / "xưởng kính" khi đã chọn chip Xưởng
-  if (label) {
-    const reLabel = new RegExp(`^${escapeRegExp(label)}\\s*[:\\-–]?\\s*`, 'i')
-    n = n.replace(reLabel, '').trim()
-  }
-  if (short && short.localeCompare(label, 'vi', { sensitivity: 'accent' }) !== 0) {
-    const reShort = new RegExp(`^${escapeRegExp(short)}\\s*[:\\-–]?\\s*`, 'i')
-    n = n.replace(reShort, '').trim()
+  const heads = [...new Set([label, short, storedHead].filter(Boolean).map((head) => head.toLowerCase()))]
+  if (heads.length) {
+    const re = new RegExp(`^(?:${heads.map(escapeRegExp).join('|')})\\s*[:\\-–]?\\s*`, 'i')
+    n = n.replace(re, '').trim()
   }
   return n
 }
@@ -171,7 +170,7 @@ export function encodeParentRef(type, name) {
   if (!type) return n
   const meta = parentRefMeta(type)
   if (type === 'COMPANY_OWNER' || type === 'COMPANY_STAFF') {
-    return n ? `${meta.prefix}${n}` : meta.label
+    return n ? `${meta.prefix}${n}` : meta.prefix.replace(/:\s*$/, '')
   }
   const prefix = meta.prefix
   if (!n) return prefix.replace(/:\s*$/, '') + ':'

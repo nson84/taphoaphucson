@@ -1,6 +1,7 @@
 import { useToast } from '../../shared/ToastContext'
 import { useState } from 'react'
 import { api } from '../../shared/api'
+import InlineError from '../../shared/InlineError'
 
 export default function ChangePasswordForm() {
   const toast = useToast()
@@ -54,7 +55,8 @@ export default function ChangePasswordForm() {
             <input name="confirmation" type="password" autoComplete="new-password" minLength={6} required />
           </label>
         </div>
-        {message && <p role={message.error ? 'alert' : 'status'} className={message.error ? 'error' : 'success'}>{message.text}</p>}
+        {message?.error && <InlineError className="error" role="alert">{message.text}</InlineError>}
+        {message && !message.error && <p className="success" role="status">{message.text}</p>}
         <div className="form-actions">
           <button type="submit" className="btn-lg" disabled={loading}>
             {loading ? 'Đang lưu…' : 'Lưu mật khẩu'}

@@ -103,6 +103,12 @@ export async function tauriApi(invoke, path, request, token) {
       await invoke('preview_change_pin', { token: token ?? '', currentPin, newPin })
       return null
     }
+    case 'GET /api/profile/pin':
+      return invoke('preview_pin_configured', { token: token ?? '' })
+    case 'POST /api/profile/pin': {
+      const { password, pin } = JSON.parse(request.body)
+      return invoke('preview_setup_pin', { token: token ?? '', password, pin })
+    }
     case 'POST /api/profile/pin/verify': {
       const { pin } = JSON.parse(request.body)
       await invoke('preview_verify_pin', { token: token ?? '', pin })
@@ -110,6 +116,12 @@ export async function tauriApi(invoke, path, request, token) {
     }
     case 'GET /api/settings/inventory':
       return invoke('preview_inventory', { token: token ?? '' })
+    case 'GET /api/settings/shop-name':
+      return invoke('preview_shop_name', { token: token ?? '' })
+    case 'PUT /api/settings/shop-name': {
+      const { name } = JSON.parse(request.body)
+      return invoke('preview_update_shop_name', { token: token ?? '', name })
+    }
     case 'GET /api/settings/backup/r2':
       return invoke('preview_r2_configured', { token: token ?? '' })
     case 'POST /api/settings/backup/r2/test':
@@ -137,8 +149,12 @@ export async function tauriApi(invoke, path, request, token) {
     case 'GET /api/settings/bank-qr':
       return invoke('preview_bank_qr', { token: token ?? '' })
     case 'PUT /api/settings/bank-qr': {
-      const { bankBin, accountNo, accountName } = JSON.parse(request.body)
-      return invoke('preview_bank_qr_update', { token: token ?? '', bankBin, accountNo, accountName })
+      const body = request.body
+      const input = typeof body === 'string' ? JSON.parse(body) : {
+        ...JSON.parse(body.get('config')),
+        imageContent: await fileContent(body.get('file'), 5, 'Ảnh QR'),
+      }
+      return invoke('preview_bank_qr_update', { token: token ?? '', input })
     }
     case 'PUT /api/settings/inventory': {
       const { enabled, threshold } = JSON.parse(request.body)
@@ -153,6 +169,8 @@ export async function tauriApi(invoke, path, request, token) {
     }
     case 'POST /api/debts':
       return invoke('preview_create_debt', { token: token ?? '', input: JSON.parse(request.body) })
+    case 'POST /api/debts/batch':
+      return invoke('preview_create_debt_batch', { token: token ?? '', input: JSON.parse(request.body) })
     case 'POST /api/debts/pay-batch': {
       const { ids } = JSON.parse(request.body)
       return invoke('preview_pay_batch', { token: token ?? '', ids: ids.map(String) })
@@ -178,8 +196,9 @@ export async function tauriApi(invoke, path, request, token) {
       })
     case 'POST /api/products/import': {
       const file = request.body?.get('file')
+      const pin = String(request.body?.get('pin') ?? '')
       return invoke('preview_import_products', {
-        token: token ?? '', filename: file?.name ?? '', content: await fileContent(file, 10, 'file Excel'),
+        token: token ?? '', pin, filename: file?.name ?? '', content: await fileContent(file, 5, 'File Excel'),
       })
     }
     case 'POST /api/products/normalize/apply': {

@@ -66,6 +66,8 @@ const FILTERS: &str = "
            OR (:code_type = 'fake' AND p.real_barcode = 0)
            OR (:code_type = 'real' AND p.real_barcode = 1)
            OR (:code_type = 'nobarcode' AND p.has_physical_barcode = 0)
+           OR (:code_type = 'catalog_nobarcode' AND p.has_physical_barcode = 0
+               AND p.real_barcode IS NOT 1)
            OR (:code_type = 'nocost' AND p.cost_price = 0)
            OR (:code_type = 'barname' AND length(trim(p.name)) IN (8, 12, 13, 14)
                AND trim(p.name) NOT GLOB '*[^0-9]*'))
@@ -264,7 +266,7 @@ pub fn search(
     }
     let mode = code_type.trim().to_ascii_lowercase();
     let mode = match mode.as_str() {
-        "fake" | "real" | "nobarcode" | "nocost" | "barname" => mode.as_str(),
+        "fake" | "real" | "nobarcode" | "catalog_nobarcode" | "nocost" | "barname" => mode.as_str(),
         _ => "all",
     };
     let q = query.trim();

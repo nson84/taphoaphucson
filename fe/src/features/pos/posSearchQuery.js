@@ -74,10 +74,26 @@ export function productMatchesBarcodePrefix(p, barcodePrefix) {
  * @param {{ barcode: string, name: string }} parts
  */
 export function productMatchesPosQuery(p, parts) {
-  const nameQ = String(parts?.name || '')
-    .trim()
-    .toLowerCase()
+  const nameTerms = String(parts?.name || '').toLowerCase().split(/\s+/).filter(Boolean)
   if (parts?.barcode && !productMatchesBarcodePrefix(p, parts.barcode)) return false
-  if (nameQ && !String(p?.name || '').toLowerCase().includes(nameQ)) return false
-  return Boolean(parts?.barcode || nameQ)
+  const name = String(p?.name || '').toLowerCase()
+  return Boolean(parts?.barcode || nameTerms.length) && nameTerms.every((term) => name.includes(term))
+}
+
+export async function findCompoundProducts(parts, loadPage, isCurrent, limit = 40) {
+  const matches = new Map()
+  let page = 0
+  let totalPages = 1
+
+  while (page < totalPages && matches.size < limit && isCurrent()) {
+    const data = await loadPage(parts.barcode, page)
+    if (!isCurrent()) return []
+    for (const product of data.content || []) {
+      if (productMatchesPosQuery(product, parts)) matches.set(product.id, product)
+    }
+    totalPages = data.totalPages
+    page += 1
+  }
+
+  return [...matches.values()].slice(0, limit)
 }

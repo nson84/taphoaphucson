@@ -8,6 +8,7 @@ import { isSellPriceValid, sellPriceError } from '../../shared/priceStep'
 import ProductThumb from '../../shared/ProductThumb'
 import { useToast } from '../../shared/ToastContext'
 import { useLeaveGuard } from '../../shared/useLeaveGuard'
+import InlineError from '../../shared/InlineError'
 
 function foldVi(value) {
   return String(value || '')
@@ -559,8 +560,8 @@ export default function ProductFormPage() {
 
   return (
     <section className="panel form-page product-form-page">
-      <div className="form-page-head">
-        <Link className="form-back" to={backTo.pathname || backTo} state={backTo.state}>
+      <div className="form-page-head form-page-title-row">
+        <Link className="form-back form-back--compact" to={backTo.pathname || backTo} state={backTo.state}>
           {fromPos ? '← Bán hàng' : '← Hàng hóa'}
         </Link>
         <h1>{isEdit ? 'Sửa hàng hóa' : 'Tạo hàng hóa'}</h1>
@@ -568,7 +569,7 @@ export default function ProductFormPage() {
           {noBarcode ? 'Không có mã vạch' : 'Có mã vạch'}
         </span>
       </div>
-      {error && <p className="error form-error">{error}</p>}
+      {error && <InlineError className="error form-error">{error}</InlineError>}
       {leaveDialog}
       <ConfirmDialog
         open={dupOpen && Boolean(dup)}
@@ -622,12 +623,12 @@ export default function ProductFormPage() {
                 required
               />
               {dup && (
-                <span className="field-error product-barcode-dup" role="alert">
+                <InlineError as="span" className="field-error product-barcode-dup" role="alert">
                   Mã này đã có hàng «{dup.name}»{dup.active ? '' : ' (đã ngừng bán)'}.{' '}
                   <button type="button" className="link-btn" onClick={gotoDuplicateProduct}>
                     Tới sản phẩm này
                   </button>
-                </span>
+                </InlineError>
               )}
             </label>
             ) : (
@@ -647,7 +648,7 @@ export default function ProductFormPage() {
                 onChange={(category) => setForm((f) => ({ ...f, category }))}
               />
             </label>
-            <label className="product-form-span2">
+            <label>
               Tên hàng
               <input
                 name="productName"
@@ -661,8 +662,8 @@ export default function ProductFormPage() {
         </div>
 
         <div className="product-form-section">
-          <h2>Giá vốn, giá bán</h2>
-          <div className="product-form-grid product-form-grid--prices">
+          <h2>Giá và tồn kho</h2>
+          <div className="product-form-grid">
             <label>
               Giá vốn (đơn vị cơ bản)
               <input
@@ -687,10 +688,20 @@ export default function ProductFormPage() {
               />
               <span className="product-form-hint">Chỉ nhận số kết thúc ,000 hoặc ,500 (7,000 · 7,500…)</span>
             </label>
+            <label>
+              Tồn kho
+              <input
+                type="number"
+                min={0}
+                value={form.stockQty}
+                onChange={(e) => setForm((f) => ({ ...f, stockQty: e.target.value }))}
+              />
+              <span className="product-form-hint">Tồn theo đơn vị cơ bản. Bán thùng sẽ trừ theo hệ số quy đổi.</span>
+            </label>
           </div>
         </div>
 
-        <div className="product-form-section">
+        <div className="product-form-section product-form-section--image">
           <h2>Ảnh mặc định</h2>
           <p className="product-form-hint">
             Ảnh chung của hàng. Nếu có nhiều kiểu dáng bên dưới, mỗi kiểu nên có ảnh riêng để dễ chọn khi bán.
@@ -704,7 +715,7 @@ export default function ProductFormPage() {
               <div className="product-thumb product-thumb--ph product-thumb--lg" aria-hidden />
             )}
             <div className="product-image-actions">
-              <label className="btn btn-cancel">
+              <label className="btn btn-create">
                 Chọn ảnh
                 <input
                   type="file"
@@ -743,7 +754,7 @@ export default function ProductFormPage() {
           </div>
         </div>
 
-        <div className="product-form-section">
+        <div className="product-form-section product-form-section--variants">
           <h2>Kiểu dáng / màu sắc</h2>
           <p className="product-form-hint">
             Cùng tên và nhóm hàng; mỗi kiểu có ảnh riêng. Để trống giá = dùng giá chung ở trên; bật «Giá riêng»
@@ -895,29 +906,11 @@ export default function ProductFormPage() {
           </div>
           <button
             type="button"
-            className="ghost product-unit-add"
+            className="btn-create product-unit-add"
             onClick={() => setForm((f) => ({ ...f, variants: [...f.variants, emptyVariant()] }))}
           >
             + Thêm kiểu dáng / màu
           </button>
-        </div>
-
-        <div className="product-form-section">
-          <h2>Tồn kho</h2>
-          <p className="product-form-hint">
-            Tồn theo đơn vị cơ bản (vd. số gói). Bán thùng sẽ trừ theo hệ số quy đổi.
-          </p>
-          <div className="product-form-grid">
-            <label>
-              Tồn kho
-              <input
-                type="number"
-                min={0}
-                value={form.stockQty}
-                onChange={(e) => setForm((f) => ({ ...f, stockQty: e.target.value }))}
-              />
-            </label>
-          </div>
         </div>
 
         <div className="product-form-section">
@@ -1021,7 +1014,7 @@ export default function ProductFormPage() {
           </div>
           <button
             type="button"
-            className="ghost product-unit-add"
+            className="btn-create product-unit-add"
             onClick={() => setForm((f) => ({ ...f, extras: [...f.extras, emptyExtra()] }))}
           >
             + Thêm đơn vị
@@ -1041,10 +1034,10 @@ export default function ProductFormPage() {
 
         <div className="form-actions product-form-actions">
           <div className="product-form-actions-right">
-            <Link className="ghost btn-lg" to="/products">
+            <Link className="btn btn-lg product-form-skip" to="/products">
               Bỏ qua
             </Link>
-            <button type="submit" className="btn-lg" disabled={busy}>
+            <button type="submit" className="btn-create btn-lg" disabled={busy}>
               {busy ? 'Đang lưu…' : 'Lưu'}
             </button>
           </div>

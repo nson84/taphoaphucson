@@ -61,10 +61,16 @@ fn validate(request: &Request<'_>, amount_step: i64) -> Result<String, Error> {
 }
 
 pub(crate) fn create(db: &mut Connection, request: Request<'_>) -> Result<(i64, i64), Error> {
-    let customer_name = validate(&request, 50_000)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let created = create_in(&tx, request)?;
+    tx.commit()?;
+    Ok(created)
+}
+
+pub(crate) fn create_in(tx: &Transaction<'_>, request: Request<'_>) -> Result<(i64, i64), Error> {
+    let customer_name = validate(&request, 50_000)?;
     let customer_id = resolve_customer(
-        &tx,
+        tx,
         request.debt_type,
         request.parent_name,
         request.recorded_at,
@@ -94,7 +100,6 @@ pub(crate) fn create(db: &mut Connection, request: Request<'_>) -> Result<(i64, 
          WHERE id = ?2 AND trashed_at IS NOT NULL",
         params![request.recorded_at, customer_id],
     )?;
-    tx.commit()?;
     Ok((id, customer_id))
 }
 

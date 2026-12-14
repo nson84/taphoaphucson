@@ -1,0 +1,92 @@
+/* From Uiverse.io by KSAplay - https://uiverse.io/KSAplay/shy-rat-62
+   MIT License, Copyright (c) KSAplay (Kenny) */
+
+.loading-indicator {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.loading-indicator__text {
+  margin-left: 10px;
+  color: var(--accent-hover);
+  font-size: 14pt;
+  font-weight: 600;
+}
+
+.loading-indicator__text > span > span {
+  margin-left: 3px;
+  animation: loading-indicator-blink 1.5s infinite;
+}
+
+.loading-indicator__text > span > span:nth-child(2) {
+  animation-delay: 0.3s;
+}
+
+.loading-indicator__text > span > span:nth-child(3) {
+  animation-delay: 0.6s;
+}
+
+.loading-indicator__track {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 200px;
+  max-width: 100%;
+  height: 30px;
+  padding: 5px;
+  border-radius: 15px;
+  background: #212121;
+  box-shadow: inset -2px 2px 4px #0c0c0c;
+}
+
+.loading-indicator__bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 0;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(0deg, var(--accent), #71b5ff);
+  animation: loading-indicator-fill 4s ease-out infinite;
+}
+
+.loading-indicator__stripes {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.loading-indicator__stripes > span {
+  width: 10px;
+  height: 45px;
+  background: linear-gradient(-45deg, #fff, transparent 70%);
+  opacity: 0.3;
+  rotate: 45deg;
+}
+
+@keyframes loading-indicator-fill {
+  0% { width: 0; }
+  80%, 100% { width: 100%; }
+}
+
+@keyframes loading-indicator-blink {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-indicator__text > span > span,
+  .loading-indicator__bar {
+    animation: none;
+  }
+
+  .loading-indicator__bar {
+    width: 100%;
+  }
+}

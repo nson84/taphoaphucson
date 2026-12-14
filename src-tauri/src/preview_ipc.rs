@@ -21,6 +21,10 @@ pub(crate) struct PreviewState(
 
 #[tauri::command]
 pub(crate) fn preview_setup_available(state: State<'_, PreviewState>) -> Result<bool, String> {
+    setup_available(&state)
+}
+
+pub(crate) fn setup_available(state: &PreviewState) -> Result<bool, String> {
     let db = state.0.lock().map_err(|_| internal_error())?;
     if state.1.load(std::sync::atomic::Ordering::Acquire) {
         return Ok(false);
@@ -31,6 +35,13 @@ pub(crate) fn preview_setup_available(state: State<'_, PreviewState>) -> Result<
 #[tauri::command]
 pub(crate) async fn preview_setup(
     state: State<'_, PreviewState>,
+    pin: String,
+) -> Result<(), String> {
+    setup(&state, pin)
+}
+
+pub(crate) fn setup(
+    state: &PreviewState,
     pin: String,
 ) -> Result<(), String> {
     let pin = zeroize::Zeroizing::new(pin);
@@ -105,7 +116,7 @@ pub(crate) struct CustomerOptions {
     filter_company: bool,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CreateDebtInput {
     debt_type: String,
@@ -115,6 +126,20 @@ pub(crate) struct CreateDebtInput {
     amount: i64,
     product_note: Option<String>,
     occurred_at: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreateDebtBatchInput {
+    client_request_id: String,
+    debts: Vec<CreateDebtInput>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreatedDebtBatch {
+    customer_id: String,
+    count: usize,
 }
 
 #[derive(serde::Serialize)]
@@ -209,6 +234,17 @@ pub(crate) async fn preview_trash(
     size: u32,
     sort: String,
 ) -> Result<TrashView, String> {
+    trash(&state, token, query, page, size, sort)
+}
+
+pub(crate) fn trash(
+    state: &PreviewState,
+    token: String,
+    query: String,
+    page: u32,
+    size: u32,
+    sort: String,
+) -> Result<TrashView, String> {
     state.with_session(&token, |db| {
         let paid_since = (shop_now() - chrono::Duration::days(60))
             .format("%Y-%m-%dT%H:%M:%S")
@@ -246,6 +282,15 @@ pub(crate) async fn preview_unpay_debt(
     id: String,
     pin: String,
 ) -> Result<DebtView, String> {
+    unpay_debt(&state, token, id, pin)
+}
+
+pub(crate) fn unpay_debt(
+    state: &PreviewState,
+    token: String,
+    id: String,
+    pin: String,
+) -> Result<DebtView, String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let (db, sessions, pins) = &mut *state.0.lock().map_err(|_| internal_error())?;
     let now = Instant::now();
@@ -270,6 +315,7 @@ fn pin_verification_message(error: PinError) -> String {
         }
         PinError::Attempt(AttemptError::Rejected) => "Mã PIN không đúng".into(),
         PinError::InvalidCurrentPin => "Vui lòng nhập mã PIN".into(),
+        PinError::NotConfigured => "Hãy đặt mã PIN trong Cài đặt → Mã PIN trước khi tiếp tục".into(),
         _ => "Không thể xác minh mã PIN".into(),
     }
 }
@@ -277,6 +323,14 @@ fn pin_verification_message(error: PinError) -> String {
 #[tauri::command]
 pub(crate) async fn preview_verify_pin(
     state: State<'_, PreviewState>,
+    token: String,
+    pin: String,
+) -> Result<(), String> {
+    verify_pin(&state, token, pin)
+}
+
+pub(crate) fn verify_pin(
+    state: &PreviewState,
     token: String,
     pin: String,
 ) -> Result<(), String> {
@@ -296,7 +350,7 @@ fn payment_error(error: debt_pay::Error) -> String {
         MissingCustomer => "Không tìm thấy khách hàng",
         MissingDebt => "Không tìm thấy khoản nợ",
         AlreadyPaid => "Khoản nợ đã được trả",
-        NonPositiveAmount | AmountBelowMinimum => "Số tiền trả nợ phải từ 1.000 đ",
+        NonPositiveAmount | AmountBelowMinimum => "Số tiền trả nợ phải từ 1,000 đ",
         InvalidAmountIncrement => "Số tiền trả nợ phải là bội số của 500 đ",
         AmountExceedsBalance { balance } => {
             let _ = balance;
@@ -319,6 +373,15 @@ pub(crate) async fn preview_pay_customer(
     id: String,
     amount: i64,
 ) -> Result<(), String> {
+    pay_customer(&state, token, id, amount)
+}
+
+pub(crate) fn pay_customer(
+    state: &PreviewState,
+    token: String,
+    id: String,
+    amount: i64,
+) -> Result<(), String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let (db, sessions, _) = &mut *state.0.lock().map_err(|_| internal_error())?;
     sessions
@@ -328,7 +391,7 @@ pub(crate) async fn preview_pay_customer(
         .parse::<i64>()
         .map_err(|_| "Không tìm thấy khách hàng".to_string())?;
     if amount < 1_000 || amount % 500 != 0 {
-        return Err("Số tiền trả nợ phải từ 1.000 đ và là bội số của 500 đ".into());
+        return Err("Số tiền trả nợ phải từ 1,000 đ và là bội số của 500 đ".into());
     }
     let amount = amount
         .checked_mul(100)
@@ -354,6 +417,14 @@ pub(crate) async fn preview_pay_customer(
 #[tauri::command]
 pub(crate) async fn preview_pay_batch(
     state: State<'_, PreviewState>,
+    token: String,
+    ids: Vec<String>,
+) -> Result<BatchPaymentView, String> {
+    pay_batch(&state, token, ids)
+}
+
+pub(crate) fn pay_batch(
+    state: &PreviewState,
     token: String,
     ids: Vec<String>,
 ) -> Result<BatchPaymentView, String> {
@@ -396,6 +467,16 @@ pub(crate) struct BatchPaymentView {
 #[tauri::command]
 pub(crate) async fn preview_pay_debt(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    amount: Option<i64>,
+    cascade_remainder: bool,
+) -> Result<DebtView, String> {
+    pay_debt(&state, token, id, amount, cascade_remainder)
+}
+
+pub(crate) fn pay_debt(
+    state: &PreviewState,
     token: String,
     id: String,
     amount: Option<i64>,
@@ -470,6 +551,14 @@ pub(crate) async fn preview_delete_debt(
     token: String,
     id: String,
 ) -> Result<(), String> {
+    delete_debt_for_session(&state, token, id)
+}
+
+pub(crate) fn delete_debt_for_session(
+    state: &PreviewState,
+    token: String,
+    id: String,
+) -> Result<(), String> {
     state.with_session(&token, |db| {
         let id = id
             .parse()
@@ -482,6 +571,14 @@ pub(crate) async fn preview_delete_debt(
 #[tauri::command]
 pub(crate) async fn preview_debt(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+) -> Result<DebtView, String> {
+    debt(&state, token, id)
+}
+
+pub(crate) fn debt(
+    state: &PreviewState,
     token: String,
     id: String,
 ) -> Result<DebtView, String> {
@@ -502,6 +599,18 @@ pub(crate) async fn preview_debt(
 #[tauri::command]
 pub(crate) async fn preview_search_debts(
     state: State<'_, PreviewState>,
+    token: String,
+    query: String,
+    debt_type: Option<String>,
+    page: u32,
+    size: u32,
+    sort: String,
+) -> Result<DebtPageView, String> {
+    search_debts(&state, token, query, debt_type, page, size, sort)
+}
+
+pub(crate) fn search_debts(
+    state: &PreviewState,
     token: String,
     query: String,
     debt_type: Option<String>,
@@ -532,6 +641,15 @@ pub(crate) async fn preview_search_debts(
 #[tauri::command]
 pub(crate) async fn preview_customer_debts(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    options: DebtListOptions,
+) -> Result<DebtPageView, String> {
+    customer_debts(&state, token, id, options)
+}
+
+pub(crate) fn customer_debts(
+    state: &PreviewState,
     token: String,
     id: String,
     options: DebtListOptions,
@@ -587,6 +705,14 @@ pub(crate) async fn preview_create_debt(
     token: String,
     input: CreateDebtInput,
 ) -> Result<CreatedDebt, String> {
+    create_debt_for_session(&state, token, input)
+}
+
+pub(crate) fn create_debt_for_session(
+    state: &PreviewState,
+    token: String,
+    input: CreateDebtInput,
+) -> Result<CreatedDebt, String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let (db, sessions, _) = &mut *state.0.lock().map_err(|_| internal_error())?;
     sessions
@@ -608,16 +734,16 @@ fn debt_request<'a>(
         _ => return Err("Loại nợ không hợp lệ".into()),
     };
     if input.amount < 1_000 {
-        return Err("Khoản nợ không thể dưới 1.000 đ".into());
+        return Err("Khoản nợ không thể dưới 1,000 đ".into());
     }
     if input.amount > 10_000_000 {
-        return Err("Số tiền nợ tối đa là 10.000.000 đ".into());
+        return Err("Số tiền nợ tối đa là 10,000,000 đ".into());
     }
     if input.amount % amount_step != 0 {
         return Err(if amount_step == 500 {
             "Số tiền nợ phải là bội số của 500 đ"
         } else {
-            "Số tiền nợ phải là bội số của 1.000 đ"
+            "Số tiền nợ phải là bội số của 1,000 đ"
         }
         .into());
     }
@@ -639,10 +765,10 @@ fn debt_occurred_at(value: &str) -> Result<String, String> {
         .map_err(|_| "Ngày giờ không hợp lệ".to_string())
 }
 
-fn debt_write_error(error: debt_create::Error, fallback: &str) -> String {
+pub(crate) fn debt_write_error(error: debt_create::Error, fallback: &str) -> String {
     use debt_create::Error;
     match error {
-        Error::InvalidCustomer => "Tên khách / công ty không hợp lệ",
+        Error::InvalidCustomer => "Tên khách / xưởng không hợp lệ",
         Error::InvalidParent => "Tham chiếu tối đa 80 ký tự",
         Error::InvalidPicker => "Tên người lấy không hợp lệ",
         Error::InvalidAmount => "Số tiền nợ không hợp lệ",
@@ -670,8 +796,95 @@ fn create_debt(db: &mut Connection, input: CreateDebtInput) -> Result<CreatedDeb
 }
 
 #[tauri::command]
+pub(crate) async fn preview_create_debt_batch(
+    state: State<'_, PreviewState>,
+    token: String,
+    input: CreateDebtBatchInput,
+) -> Result<CreatedDebtBatch, String> {
+    create_debt_batch_for_session(&state, token, input)
+}
+
+pub(crate) fn create_debt_batch_for_session(
+    state: &PreviewState,
+    token: String,
+    input: CreateDebtBatchInput,
+) -> Result<CreatedDebtBatch, String> {
+    state.with_session(&token, |db| create_debt_batch(db, input))
+}
+
+fn create_debt_batch(
+    db: &mut Connection,
+    input: CreateDebtBatchInput,
+) -> Result<CreatedDebtBatch, String> {
+    use rusqlite::{OptionalExtension, TransactionBehavior};
+    use sha2::{Digest, Sha256};
+
+    let first = input.debts.first().ok_or("Cần ít nhất một khoản nợ")?;
+    if input.client_request_id.is_empty() || input.client_request_id.len() > 64 {
+        return Err("Mã lần lưu không hợp lệ".into());
+    }
+    let failure = |_| "Không thể lưu các khoản nợ".to_string();
+    let payload = serde_json::to_vec(&input.debts).map_err(|_| "Dữ liệu khoản nợ không hợp lệ")?;
+    let hash = Sha256::digest(payload);
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(failure)?;
+    let saved: Option<(Vec<u8>, i64, usize)> = tx
+        .query_row(
+            "SELECT payload_hash, COALESCE(d.customer_id, b.customer_id), debt_count
+             FROM debt_batches b LEFT JOIN debts d ON d.id = b.first_debt_id
+             WHERE request_id = ?1",
+            [&input.client_request_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(failure)?;
+    if let Some((saved_hash, customer_id, count)) = saved {
+        if saved_hash.as_slice() != &hash[..] {
+            return Err("Lần lưu này đã được dùng cho các khoản nợ khác".into());
+        }
+        return Ok(CreatedDebtBatch { customer_id: customer_id.to_string(), count });
+    }
+
+    let recorded_at = shop_now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let mut first_created = None;
+    for (index, debt) in input.debts.iter().enumerate() {
+        if debt.debt_type != first.debt_type || debt.customer_name != first.customer_name
+            || debt.parent_name != first.parent_name || debt.picker_name != first.picker_name
+        {
+            return Err("Các dòng phải cùng thông tin khách hàng và người lấy".into());
+        }
+        let row_error = |message| format!("Dòng {}: {message}", index + 1);
+        let occurred_at = debt_occurred_at(&debt.occurred_at).map_err(row_error)?;
+        let request = debt_request(debt, &occurred_at, &recorded_at, 500).map_err(row_error)?;
+        let created = debt_create::create_in(&tx, request)
+            .map_err(|error| row_error(debt_write_error(error, "Không thể tạo khoản nợ")))?;
+        first_created.get_or_insert(created);
+    }
+    let (first_debt_id, customer_id) = first_created.ok_or("Cần ít nhất một khoản nợ")?;
+    let count = input.debts.len();
+    tx.execute(
+        "INSERT INTO debt_batches (request_id, payload_hash, customer_id, first_debt_id, debt_count)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![input.client_request_id, &hash[..], customer_id, first_debt_id, count],
+    )
+    .map_err(failure)?;
+    tx.commit().map_err(failure)?;
+    Ok(CreatedDebtBatch { customer_id: customer_id.to_string(), count })
+}
+
+#[tauri::command]
 pub(crate) async fn preview_update_debt(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    input: CreateDebtInput,
+) -> Result<DebtView, String> {
+    update_debt(&state, token, id, input)
+}
+
+pub(crate) fn update_debt(
+    state: &PreviewState,
     token: String,
     id: String,
     input: CreateDebtInput,
@@ -776,6 +989,17 @@ pub(crate) async fn preview_update_customer(
     parent_name: Option<String>,
     note: Option<String>,
 ) -> Result<BalanceView, String> {
+    update_customer_for_session(&state, token, id, name, parent_name, note)
+}
+
+pub(crate) fn update_customer_for_session(
+    state: &PreviewState,
+    token: String,
+    id: String,
+    name: String,
+    parent_name: Option<String>,
+    note: Option<String>,
+) -> Result<BalanceView, String> {
     state.with_session(&token, |db| {
         let id = id
             .parse()
@@ -787,6 +1011,16 @@ pub(crate) async fn preview_update_customer(
 #[tauri::command]
 pub(crate) async fn preview_create_customer(
     state: State<'_, PreviewState>,
+    token: String,
+    name: String,
+    parent_name: Option<String>,
+    note: Option<String>,
+) -> Result<BalanceView, String> {
+    create_customer_for_session(&state, token, name, parent_name, note)
+}
+
+pub(crate) fn create_customer_for_session(
+    state: &PreviewState,
     token: String,
     name: String,
     parent_name: Option<String>,
@@ -816,6 +1050,14 @@ pub(crate) async fn preview_delete_customer(
     token: String,
     id: String,
 ) -> Result<(), String> {
+    delete_customer_for_session(&state, token, id)
+}
+
+pub(crate) fn delete_customer_for_session(
+    state: &PreviewState,
+    token: String,
+    id: String,
+) -> Result<(), String> {
     state.with_session(&token, |db| {
         let id = id
             .parse()
@@ -827,6 +1069,15 @@ pub(crate) async fn preview_delete_customer(
 #[tauri::command]
 pub(crate) async fn preview_customer(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    trash_view: bool,
+) -> Result<BalanceView, String> {
+    customer(&state, token, id, trash_view)
+}
+
+pub(crate) fn customer(
+    state: &PreviewState,
     token: String,
     id: String,
     trash_view: bool,
@@ -858,6 +1109,14 @@ pub(crate) async fn preview_customer(
 #[tauri::command]
 pub(crate) async fn preview_customers(
     state: State<'_, PreviewState>,
+    token: String,
+    options: CustomerOptions,
+) -> Result<CustomerPageView, String> {
+    customers(&state, token, options)
+}
+
+pub(crate) fn customers(
+    state: &PreviewState,
     token: String,
     options: CustomerOptions,
 ) -> Result<CustomerPageView, String> {
@@ -904,6 +1163,16 @@ pub(crate) struct SummaryOptions {
 #[tauri::command]
 pub(crate) async fn preview_summary(
     state: State<'_, PreviewState>,
+    token: String,
+    query: String,
+    page: u32,
+    options: Option<SummaryOptions>,
+) -> Result<SummaryView, String> {
+    summary(&state, token, query, page, options)
+}
+
+pub(crate) fn summary(
+    state: &PreviewState,
     token: String,
     query: String,
     page: u32,
@@ -1251,6 +1520,13 @@ pub(crate) async fn preview_inventory(
     state: State<'_, PreviewState>,
     token: String,
 ) -> Result<InventoryAlert, String> {
+    inventory(&state, token)
+}
+
+pub(crate) fn inventory(
+    state: &PreviewState,
+    token: String,
+) -> Result<InventoryAlert, String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let (db, sessions, _) = &mut *state.0.lock().map_err(|_| internal_error())?;
     sessions
@@ -1266,6 +1542,15 @@ pub(crate) async fn preview_update_inventory(
     enabled: bool,
     threshold: i32,
 ) -> Result<InventoryAlert, String> {
+    update_inventory(&state, token, enabled, threshold)
+}
+
+pub(crate) fn update_inventory(
+    state: &PreviewState,
+    token: String,
+    enabled: bool,
+    threshold: i32,
+) -> Result<InventoryAlert, String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let (db, sessions, _) = &mut *state.0.lock().map_err(|_| internal_error())?;
     sessions
@@ -1277,6 +1562,14 @@ pub(crate) async fn preview_update_inventory(
 #[tauri::command]
 pub(crate) async fn preview_login(
     state: State<'_, PreviewState>,
+    username: String,
+    password: String,
+) -> Result<String, String> {
+    login(&state, username, password)
+}
+
+pub(crate) fn login(
+    state: &PreviewState,
     username: String,
     password: String,
 ) -> Result<String, String> {
@@ -1302,6 +1595,13 @@ pub(crate) fn preview_username(
     state: State<'_, PreviewState>,
     token: String,
 ) -> Result<String, String> {
+    username(&state, token)
+}
+
+pub(crate) fn username(
+    state: &PreviewState,
+    token: String,
+) -> Result<String, String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     let state = state.0.lock().map_err(|_| internal_error())?;
     state
@@ -1313,6 +1613,10 @@ pub(crate) fn preview_username(
 
 #[tauri::command]
 pub(crate) fn preview_logout(state: State<'_, PreviewState>, token: String) -> Result<(), String> {
+    logout(&state, token)
+}
+
+pub(crate) fn logout(state: &PreviewState, token: String) -> Result<(), String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
     state
         .0
@@ -1326,6 +1630,15 @@ pub(crate) fn preview_logout(state: State<'_, PreviewState>, token: String) -> R
 #[tauri::command]
 pub(crate) async fn preview_change_password(
     state: State<'_, PreviewState>,
+    token: String,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    change_password(&state, token, current_password, new_password)
+}
+
+pub(crate) fn change_password(
+    state: &PreviewState,
     token: String,
     current_password: String,
     new_password: String,
@@ -1344,7 +1657,18 @@ pub(crate) async fn preview_change_pin(
     current_pin: String,
     new_pin: String,
 ) -> Result<(), String> {
+    change_pin(&state, token, current_pin, new_pin)
+}
+
+pub(crate) fn change_pin(
+    state: &PreviewState,
+    token: String,
+    current_pin: String,
+    new_pin: String,
+) -> Result<(), String> {
     let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
+    let current_pin = zeroize::Zeroizing::new(current_pin);
+    let new_pin = zeroize::Zeroizing::new(new_pin);
     let (db, sessions, pins) = &mut *state.0.lock().map_err(|_| internal_error())?;
     let now = Instant::now();
     let user = sessions
@@ -1354,6 +1678,8 @@ pub(crate) async fn preview_change_pin(
         .map_err(|error| match error {
             PinError::InvalidCurrentPin => "Vui lòng nhập mã PIN".into(),
             PinError::InvalidNewPin => "PIN mới phải gồm 4–8 chữ số".into(),
+            PinError::NotConfigured => "Tài khoản chưa có mã PIN".into(),
+            PinError::AlreadyConfigured => "Tài khoản đã có mã PIN".into(),
             PinError::MissingUser => "Không tìm thấy tài khoản".into(),
             PinError::Attempt(AttemptError::Rejected) => "PIN hiện tại không đúng".into(),
             PinError::Attempt(AttemptError::Locked { retry_seconds }) => {
@@ -1368,4 +1694,41 @@ pub(crate) async fn preview_change_pin(
                 "Không thể lưu mã PIN".into()
             }
         })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn pin_configured(state: &PreviewState, token: String) -> Result<bool, String> {
+    let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
+    let (db, sessions, _) = &*state.0.lock().map_err(|_| internal_error())?;
+    let user = sessions.user(token, Instant::now()).ok_or("Chưa đăng nhập")?;
+    db.query_row(
+        "SELECT coalesce(pin_hash, '') <> '' FROM users WHERE id = ?1",
+        [user.id],
+        |row| row.get(0),
+    )
+    .map_err(|_| "Không thể kiểm tra mã PIN".into())
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn setup_pin(
+    state: &PreviewState,
+    token: String,
+    password: String,
+    pin: String,
+) -> Result<(), String> {
+    let token = Uuid::parse_str(&token).map_err(|_| "Chưa đăng nhập".to_string())?;
+    let (db, sessions, _) = &mut *state.0.lock().map_err(|_| internal_error())?;
+    let password = zeroize::Zeroizing::new(password);
+    let pin = zeroize::Zeroizing::new(pin);
+    let failed = |_| "Không thể lưu mã PIN".to_string();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(failed)?;
+    let user_id = sessions.confirm_password(&tx, token, &password, Instant::now())?;
+    crate::pin_change::initialize(&tx, user_id, &pin).map_err(|error| match error {
+        PinError::InvalidNewPin => "PIN mới phải gồm 4–8 chữ số".to_string(),
+        PinError::AlreadyConfigured => "Tài khoản đã có PIN. Hãy dùng chức năng đổi PIN.".to_string(),
+        _ => "Không thể lưu mã PIN".to_string(),
+    })?;
+    tx.commit().map_err(failed)
 }

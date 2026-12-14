@@ -1,9 +1,9 @@
-/** Quy tắc số tiền thống nhất với backend: tối thiểu 1.000 đ, bước 500 đ (1,000 / 1,500). */
+/** Tối thiểu 1,000 đ, bước 500 đ. */
 export const MONEY_MIN = 1000
 export const MONEY_STEP = 500
 export const MONEY_MAX_DEBT = 10_000_000
-export const DEBT_UNDER_MIN_MESSAGE = 'Khoản nợ không thể dưới 1.000 đ'
-export const PAY_UNDER_MIN_MESSAGE = 'Số tiền trả nợ phải trên 1.000 đ'
+export const DEBT_UNDER_MIN_MESSAGE = 'Khoản nợ không thể dưới 1,000 đ'
+export const PAY_UNDER_MIN_MESSAGE = 'Số tiền trả nợ phải từ 1,000 đ'
 export const MONEY_FORM_MESSAGE = 'Số tiền của bạn chỉ được dưới dạng 1,000 hoặc 1,500'
 
 /** @returns {string} rỗng nếu hợp lệ */
@@ -28,7 +28,7 @@ export function validateDebtAmount(rawDigits) {
   const shapeError = debtAmountError(amount)
   if (shapeError) return { ok: false, message: shapeError }
   if (amount > MONEY_MAX_DEBT) {
-    return { ok: false, message: 'Số tiền nợ tối đa là 10.000.000 đ' }
+    return { ok: false, message: 'Số tiền nợ tối đa là 10,000,000 đ' }
   }
   return { ok: true, amount }
 }

@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from './AuthContext'
+import { appInvoke, webPreview } from '../../shared/api'
 import { tauriInvoke } from '../../shared/tauriApi'
+import { useBackgroundUrl, useLoginBackground } from './loginBackground'
+import './LoginPage.css'
+import InlineError from '../../shared/InlineError'
 
 function EyeIcon({ open }) {
   if (open) {
@@ -30,15 +34,23 @@ function EyeIcon({ open }) {
   )
 }
 
+function LoginHeader() {
+  return <header className="auth-card-header">Tạp hóa Phúc Sơn</header>
+}
+
 export default function LoginPage() {
   const { login, resetLocalSession } = useAuth()
+  const { image: backgroundImage } = useLoginBackground()
+  const backgroundUrl = useBackgroundUrl(backgroundImage)
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const returnTo = searchParams.get('returnTo')
   const [username, setUsername] = useState(() => tauriInvoke() ? '' : 'admin')
   const [password, setPassword] = useState(() => tauriInvoke() ? '' : '123456')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [setup, setSetup] = useState(() => tauriInvoke() ? null : false)
+  const [setup, setSetup] = useState(() => appInvoke() ? null : false)
   const [restoreFolder, setRestoreFolder] = useState('')
   const [restoreFromR2, setRestoreFromR2] = useState(false)
   const [restoredProfile, setRestoredProfile] = useState('')
@@ -47,7 +59,7 @@ export default function LoginPage() {
   // Token cũ/hết hạn vẫn khiến isAuthenticated=true → trước đây đá về / rồi API 403
   useEffect(() => {
     resetLocalSession()
-    const invoke = tauriInvoke()
+    const invoke = appInvoke()
     if (!invoke) return
     let active = true
     invoke('preview_setup_available')
@@ -70,7 +82,7 @@ export default function LoginPage() {
         const fields = e.currentTarget.elements
         const pin = fields.setupPin.value
         fields.setupPin.value = ''
-        await tauriInvoke()('preview_setup', { pin })
+        await appInvoke()('preview_setup', { pin })
         setUsername('admin')
         setPassword('123456')
         setSetup(false)
@@ -78,7 +90,15 @@ export default function LoginPage() {
       } else {
         await login(username, password)
       }
-      navigate('/')
+      let destination = '/'
+      if (returnTo?.startsWith('/') && URL.canParse(returnTo, window.location.origin)) {
+        const target = new URL(returnTo, window.location.origin)
+        if (target.origin === window.location.origin && !target.pathname.startsWith('//')
+          && target.pathname.toLowerCase().replace(/\/+$/, '') !== '/login') {
+          destination = target.pathname + target.search + target.hash
+        }
+      }
+      navigate(destination, { replace: true })
     } catch (err) {
       setError(err?.message || (typeof err === 'string' ? err : 'Đăng nhập thất bại'))
     } finally {
@@ -89,7 +109,7 @@ export default function LoginPage() {
   async function openRestore() {
     setError('')
     try {
-      setRestoreFolder(await tauriInvoke()('preview_first_restore_folder'))
+      setRestoreFolder(await appInvoke()('preview_first_restore_folder'))
     } catch (err) {
       setError(String(err))
     }
@@ -115,7 +135,7 @@ export default function LoginPage() {
     setLoading(true)
     setRestoredProfile('')
     try {
-      setRestoredProfile(await tauriInvoke()('preview_first_restore', { filename, recoveryCode, r2Credentials }))
+      setRestoredProfile(await appInvoke()('preview_first_restore', { filename, recoveryCode, r2Credentials }))
     } catch (err) {
       setError(String(err))
     } finally {
@@ -128,7 +148,7 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const id = restoredProfile.split(/[\\/]/).at(-1)
-      await tauriInvoke()('preview_activate_first_restore', { id })
+      await appInvoke()('preview_activate_first_restore', { id })
       setProfileSelected(true)
     } catch (err) {
       setError(String(err))
@@ -141,6 +161,7 @@ export default function LoginPage() {
     return (
       <div className="auth-page">
         <form className="auth-card auth-card--setup" onSubmit={onRestore}>
+          <LoginHeader />
           <div className="auth-card-body">
             <h1>Kiểm tra bản sao lưu</h1>
             <label className="auth-field">
@@ -192,9 +213,11 @@ export default function LoginPage() {
               <span className="auth-label">Mã khôi phục</span>
               <input name="archiveCode" type="password" required maxLength={115} autoComplete="off" />
             </label>
-            {error && <p className="error" role="alert">{error}</p>}
+            {error && <InlineError className="error" role="alert">{error}</InlineError>}
             {restoredProfile && <p role="status">{profileSelected
-              ? 'Đã chọn hồ sơ. Đóng và mở lại ứng dụng, rồi đăng nhập bằng tài khoản trong bản sao lưu.'
+              ? webPreview
+                ? 'Đã chọn hồ sơ. Khởi động lại máy chủ web rồi đăng nhập bằng tài khoản trong bản sao lưu.'
+                : 'Đã chọn hồ sơ. Đóng và mở lại ứng dụng, rồi đăng nhập bằng tài khoản trong bản sao lưu.'
               : 'Đã xác minh bản sao. Có thể chọn hồ sơ này cho lần mở ứng dụng sau.'}</p>}
             {!profileSelected && (
               <>
@@ -210,66 +233,61 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
-      <form className={setup ? 'auth-card auth-card--setup' : 'auth-card'} onSubmit={onSubmit}>
-        <div className="auth-card-hero" aria-hidden="true">
-          <div className="auth-card-hero-photo" />
-          <div className="auth-badge">
-            <span className="auth-badge-title">Phúc Sơn</span>
-            <span className="auth-badge-sub">Tạp hóa</span>
-          </div>
-        </div>
-
+    <div className="auth-page" style={backgroundUrl ? { '--login-background': `url(${backgroundUrl})` } : undefined}>
+      <form className={`auth-card ${setup ? 'auth-card--setup' : 'auth-card--login'}`} onSubmit={onSubmit}>
+        <LoginHeader />
         <div className="auth-card-body">
-          {setup && <h1>Tạo tài khoản đầu tiên</h1>}
-          <label className="auth-field">
-            <span className="auth-label">Tài khoản</span>
-            <div className="auth-underline-wrap">
-              <input
-                value={setup ? 'admin' : username}
-                readOnly={Boolean(setup)}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-                placeholder="Nhập tài khoản"
-              />
-            </div>
-          </label>
-
-          <label className="auth-field">
-            <span className="auth-label">Mật khẩu</span>
-            <div className="auth-underline-wrap auth-password-row">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={setup ? '123456' : password}
-                readOnly={Boolean(setup)}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                placeholder="Nhập mật khẩu"
-              />
-              <button
-                type="button"
-                className="auth-password-toggle"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                aria-pressed={showPassword}
-                title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-              >
-                <EyeIcon open={showPassword} />
-              </button>
-            </div>
-          </label>
-
-          {setup && (
+          <h1>{setup ? 'Thiết lập mã PIN' : 'Đăng nhập'}</h1>
+          {!setup && returnTo && <p role="status">Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại để tiếp tục.</p>}
+          {setup ? (
             <label className="auth-field">
               <span className="auth-label">PIN (4–8 chữ số)</span>
               <input name="setupPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" autoComplete="off" required />
             </label>
+          ) : (
+            <>
+              <label className="auth-field">
+                <span className="auth-label">Tài khoản</span>
+                <div className="auth-input-wrap">
+                  <input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    autoComplete="username"
+                    placeholder="Nhập tài khoản"
+                  />
+                </div>
+              </label>
+
+              <div className="auth-field">
+                <label className="auth-label" htmlFor="login-password">Mật khẩu</label>
+                <div className="auth-input-wrap auth-password-field">
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    placeholder="Nhập mật khẩu"
+                  />
+                  <button
+                    type="button"
+                    className="auth-password-toggle"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    aria-pressed={showPassword}
+                    title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
+              </div>
+            </>
           )}
 
-          {error && <p className="error">{error}</p>}
+          {error && <InlineError className="error" role="alert">{error}</InlineError>}
 
           <button type="submit" className="auth-submit" disabled={loading || setup === null}>
-            {setup === null ? 'Đang kiểm tra…' : loading ? 'Đang xử lý…' : setup ? 'Tạo tài khoản' : 'Đăng nhập'}
+            {setup === null ? 'Đang kiểm tra…' : loading ? 'Đang xử lý…' : setup ? 'Lưu mã PIN' : 'Đăng nhập'}
           </button>
           {setup && <button type="button" className="ghost" onClick={openRestore} disabled={loading}>Tôi có bản sao lưu</button>}
         </div>

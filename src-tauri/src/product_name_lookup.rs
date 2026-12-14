@@ -188,6 +188,14 @@ pub(crate) async fn preview_product_name_suggestion(
     token: String,
     id: String,
 ) -> Result<Suggestion, String> {
+    product_name_suggestion(&state, token, id).await
+}
+
+pub(crate) async fn product_name_suggestion(
+    state: &PreviewState,
+    token: String,
+    id: String,
+) -> Result<Suggestion, String> {
     let (barcode, alternates) = state.with_session(&token, |db| {
         let id = id
             .parse()

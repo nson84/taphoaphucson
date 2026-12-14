@@ -4,7 +4,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
-use phuc_son_domain::barcode::is_valid_gtin;
+use phuc_son_domain::barcode::{is_numeric_code, is_valid_gtin};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use std::{
@@ -13,7 +13,8 @@ use std::{
 };
 use tauri::State;
 
-const MAX_FILE: usize = 10 * 1024 * 1024;
+const MAX_FILE: usize = 5 * 1024 * 1024;
+const FILE_SIZE_ERROR: &str = "Chọn file Excel tối đa 5 MB";
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -198,11 +199,15 @@ fn import(db: &mut Connection, range: &calamine::Range<Data>) -> Result<ImportRe
             continue;
         }
         let mut codes = Vec::new();
+        let fallback_sku = is_valid_gtin(Some(&sku)).then_some(sku.as_str());
         for code in raw_codes
             .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
-            .chain([sku.as_str()])
+            .chain(fallback_sku)
         {
-            if is_valid_gtin(Some(code)) && !codes.iter().any(|existing| existing == code) {
+            if code.len() <= 64
+                && is_numeric_code(code)
+                && !codes.iter().any(|existing| existing == code)
+            {
                 codes.push(code.to_owned());
             }
         }
@@ -284,28 +289,40 @@ fn import(db: &mut Connection, range: &calamine::Range<Data>) -> Result<ImportRe
 pub(crate) async fn preview_import_products(
     state: State<'_, PreviewState>,
     token: String,
+    pin: String,
     filename: String,
     content: String,
 ) -> Result<ImportResult, String> {
+    import_for_session(&state, token, pin, filename, content).await
+}
+
+pub(crate) async fn import_for_session(
+    state: &PreviewState,
+    token: String,
+    pin: String,
+    filename: String,
+    content: String,
+) -> Result<ImportResult, String> {
+    let pin = zeroize::Zeroizing::new(pin);
     state.with_session(&token, |_| Ok(()))?;
     if !filename.to_ascii_lowercase().ends_with(".xlsx") {
         return Err("Chỉ hỗ trợ file .xlsx".into());
     }
     if content.is_empty() || content.len() > MAX_FILE.div_ceil(3) * 4 {
-        return Err("Chọn file Excel tối đa 10 MB".into());
+        return Err(FILE_SIZE_ERROR.into());
     }
     let range = tauri::async_runtime::spawn_blocking(move || {
         let bytes = STANDARD
             .decode(content)
             .map_err(|_| "File Excel không hợp lệ")?;
         if bytes.len() > MAX_FILE {
-            return Err("Chọn file Excel tối đa 10 MB".into());
+            return Err(FILE_SIZE_ERROR.into());
         }
         parse_file(bytes)
     })
     .await
     .map_err(|_| "Không đọc được file Excel")??;
-    state.with_session(&token, |db| import(db, &range))
+    state.with_verified_pin(&token, &pin, |db| import(db, &range))
 }
 
 #[cfg(test)]

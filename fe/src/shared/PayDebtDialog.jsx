@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { formatMoney, formatMoneyInput, parseMoneyInput } from './format'
 import { debtAmountError } from './moneyValidation'
+import InlineError from './InlineError'
 
 /**
  * Trả hết / trả theo số tiền.
@@ -145,7 +146,7 @@ export default function PayDebtDialog({
         {mode === 'full' && (
           <>
             <p className="muted">Xác nhận trả hết khoản {formatMoney(debtAmount)}?</p>
-            {error && <p className="error">{error}</p>}
+            {error && <InlineError className="error">{error}</InlineError>}
             <div className="actions">
               <button type="button" className="btn-cancel" onClick={() => setMode(null)} disabled={busy}>
                 Quay lại
@@ -180,7 +181,7 @@ export default function PayDebtDialog({
                 Lớn hơn khoản đang chọn — bước sau sẽ hỏi có tiếp tục trả phần dư không.
               </p>
             )}
-            {error && <p className="error">{error}</p>}
+            {error && <InlineError className="error">{error}</InlineError>}
             <div className="actions">
               <button type="button" className="btn-cancel" onClick={() => setMode(null)} disabled={busy}>
                 Quay lại
@@ -201,7 +202,7 @@ export default function PayDebtDialog({
             <p className="muted">
               Bấm <strong>Tiếp tục trả</strong> để tự trừ phần dư vào khoản nợ nhỏ nhất còn lại.
             </p>
-            {error && <p className="error">{error}</p>}
+            {error && <InlineError className="error">{error}</InlineError>}
             <div className="pay-debt-choices">
               <button type="button" className="btn-pay" disabled={busy} onClick={confirmCascade}>
                 {busy ? 'Đang xử lý...' : 'Tiếp tục trả'}

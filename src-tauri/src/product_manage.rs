@@ -1,5 +1,5 @@
 use crate::{preview_ipc::PreviewState, product_ipc::ProductView, product_read};
-use phuc_son_domain::barcode::is_valid_gtin;
+use phuc_son_domain::barcode::is_numeric_code;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use tauri::State;
 
@@ -48,53 +48,65 @@ fn delete_fake_codes(db: &mut Connection, now: &str) -> rusqlite::Result<FakeCod
     let mut stripped = 0;
     {
         let mut products = tx.prepare(
-            "SELECT id, barcode, sku <> barcode FROM products WHERE real_barcode = 1 ORDER BY id",
+            "SELECT id, barcode, sku FROM products WHERE real_barcode = 1 ORDER BY id",
         )?;
-        let mut barcodes =
-            tx.prepare("SELECT id, code FROM product_barcodes WHERE product_id = ?1 ORDER BY id")?;
+        let mut barcodes = tx.prepare(
+            "SELECT id, code FROM product_barcodes WHERE product_id = ?1 ORDER BY id",
+        )?;
         let mut rows = products.query([])?;
         let mut changes = Vec::new();
         while let Some(product) = rows.next()? {
             let id: i64 = product.get(0)?;
             let barcode: String = product.get(1)?;
-            let internal_sku = product.get::<_, Option<bool>>(2)?.unwrap_or(false);
+            let sku: Option<String> = product.get(2)?;
+            let invalid_sku = sku
+                .as_deref()
+                .is_some_and(|code| !code.is_empty() && !is_numeric_code(code));
             let mut invalid = Vec::new();
             let mut first_valid = None;
             let mut codes = barcodes.query([id])?;
             while let Some(code) = codes.next()? {
                 let value: String = code.get(1)?;
-                if is_valid_gtin(Some(&value)) {
+                if is_numeric_code(&value) {
                     first_valid.get_or_insert(value);
-                } else {
+                } else if !value.is_empty() {
                     invalid.push(code.get::<_, i64>(0)?);
                 }
             }
-            if !invalid.is_empty() || internal_sku {
-                let primary = if is_valid_gtin(Some(&barcode)) {
-                    Some(barcode)
+            let primary = if is_numeric_code(&barcode) {
+                Some(barcode.as_str())
+            } else {
+                first_valid
+                    .as_deref()
+                    .or(sku.as_deref().filter(|code| is_numeric_code(code)))
+            };
+            if let Some(primary) =
+                primary.filter(|code| *code != barcode || !invalid.is_empty() || invalid_sku)
+            {
+                let primary = primary.to_owned();
+                let sku = if invalid_sku {
+                    Some(primary.clone())
                 } else {
-                    first_valid
+                    sku
                 };
-                changes.push((id, invalid, primary));
+                changes.push((id, invalid, primary, sku));
             }
         }
-        for (id, invalid, primary) in changes {
+        for (id, invalid, primary, sku) in changes {
             stripped += 1;
             for code_id in invalid {
                 tx.execute("DELETE FROM product_barcodes WHERE id = ?1", [code_id])?;
             }
-            if let Some(primary) = primary {
-                tx.execute(
-                    "UPDATE products SET barcode = ?1, sku = ?1, updated_at = ?2
-                     WHERE id = ?3 AND (barcode IS NOT ?1 OR sku IS NOT ?1)",
-                    params![primary, now, id],
-                )?;
-                tx.execute(
-                    "UPDATE product_barcodes SET kind = CASE WHEN code = ?1 THEN 'PRIMARY' ELSE 'ALT' END
-                     WHERE product_id = ?2",
-                    params![primary, id],
-                )?;
-            }
+            tx.execute(
+                "UPDATE products SET barcode = ?1, sku = ?2, updated_at = ?3
+                 WHERE id = ?4 AND (barcode IS NOT ?1 OR sku IS NOT ?2)",
+                params![primary, sku, now, id],
+            )?;
+            tx.execute(
+                "UPDATE product_barcodes SET kind = CASE WHEN code = ?1 THEN 'PRIMARY' ELSE 'ALT' END
+                 WHERE product_id = ?2 AND (code = ?1 OR kind = 'PRIMARY')",
+                params![primary, id],
+            )?;
         }
     }
     tx.commit()?;
@@ -108,6 +120,14 @@ fn delete_fake_codes(db: &mut Connection, now: &str) -> rusqlite::Result<FakeCod
 #[tauri::command]
 pub(crate) async fn preview_delete_fake_codes(
     state: State<'_, PreviewState>,
+    token: String,
+    pin: String,
+) -> Result<FakeCodeDeletion, String> {
+    delete_fake_codes_for_session(&state, token, pin)
+}
+
+pub(crate) fn delete_fake_codes_for_session(
+    state: &PreviewState,
     token: String,
     pin: String,
 ) -> Result<FakeCodeDeletion, String> {
@@ -156,6 +176,15 @@ pub(crate) async fn preview_rename_product(
     id: String,
     name: String,
 ) -> Result<ProductView, String> {
+    rename_product(&state, token, id, name)
+}
+
+pub(crate) fn rename_product(
+    state: &PreviewState,
+    token: String,
+    id: String,
+    name: String,
+) -> Result<ProductView, String> {
     state.with_session(&token, |db| {
         let id = id
             .parse::<i64>()
@@ -168,6 +197,14 @@ pub(crate) async fn preview_rename_product(
 #[tauri::command]
 pub(crate) async fn preview_delete_product(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+) -> Result<(), String> {
+    delete_product(&state, token, id)
+}
+
+pub(crate) fn delete_product(
+    state: &PreviewState,
     token: String,
     id: String,
 ) -> Result<(), String> {
@@ -271,8 +308,11 @@ mod tests {
         db.execute_batch(
             "UPDATE products SET real_barcode = 0 WHERE id = 1;
              INSERT INTO products (id, barcode, sku, name, cost_price, sell_price, real_barcode, created_at, updated_at)
-             VALUES (2, 'MY-CODE', 'SKU2', 'Real item', 100, 50000, 1, 'c', 'u');
+             VALUES (2, 'MY-CODE', 'SKU2', 'Real item', 100, 50000, 1, 'c', 'u'),
+                    (3, '456', '789', 'Two numeric codes', 100, 50000, 1, 'c', 'u');
              INSERT INTO product_barcodes (product_id, code) VALUES (2, 'MY-CODE'), (2, '036000291452');
+             INSERT INTO product_barcodes (product_id, code, kind)
+             VALUES (3, '456', 'PRIMARY'), (3, '789', 'SKU'), (3, 'ALT3', 'ALT');
              INSERT INTO sales (id, code, payment_method, total_amount, paid_amount, occurred_at, created_at, updated_at)
              VALUES (1, 'sale', 'CASH', 150000, 150000, 'o', 'c', 'u');
              INSERT INTO sale_items (sale_id, product_id, barcode, product_name, qty, unit_price, cost_price, line_total)
@@ -288,7 +328,7 @@ mod tests {
             FakeCodeDeletion {
                 deleted: 1,
                 deactivated: 0,
-                stripped: 1
+                stripped: 2
             }
         );
         let saved: (Option<i64>, String, String, i64) = db
@@ -302,6 +342,20 @@ mod tests {
         let real = product_read::get(&mut db, 2).unwrap().unwrap();
         assert_eq!(real.barcode, "036000291452");
         assert_eq!(real.sku.as_deref(), Some("036000291452"));
+        let two_codes = product_read::get(&mut db, 3).unwrap().unwrap();
+        assert_eq!(two_codes.barcode, "456");
+        assert_eq!(two_codes.sku.as_deref(), Some("789"));
+        let aliases: Vec<(String, String)> = db
+            .prepare("SELECT code, kind FROM product_barcodes WHERE product_id = 3 ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            aliases,
+            [("456".into(), "PRIMARY".into()), ("789".into(), "SKU".into())]
+        );
         assert_eq!(
             delete_fake_codes(&mut db, "later").unwrap(),
             FakeCodeDeletion {

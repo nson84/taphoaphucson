@@ -8,7 +8,7 @@
 .error-card {
   width: min(520px, 100%);
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--surface-border);
   border-radius: var(--radius-2xl, 18px);
   box-shadow: var(--shadow-elevated, var(--shadow));
   padding: var(--space-6, 1.5rem) var(--space-5, 1.25rem) var(--space-5, 1.25rem);
@@ -22,7 +22,7 @@
   position: absolute;
   inset: 0 0 auto;
   height: 5px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  background: var(--accent);
 }
 
 .error-card[data-code="401"]::before {

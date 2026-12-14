@@ -24,6 +24,7 @@ import { formatDateTime, formatMoney } from '../../shared/format'
 import { formatSalePayment } from '../../shared/paymentLabels'
 import ConfirmDialog from '../../shared/ConfirmDialog'
 import { useToast } from '../../shared/ToastContext'
+import InlineError from '../../shared/InlineError'
 
 const PAY_VISUAL = {
   CASH: { icon: Banknote, tone: 'cash' },
@@ -100,7 +101,7 @@ export default function SaleDetailPage() {
   if (error) {
     return (
       <section className="panel">
-        <p className="error">{error}</p>
+        <InlineError className="error">{error}</InlineError>
         <Link to="/sales">← Lịch sử</Link>
       </section>
     )
@@ -125,7 +126,7 @@ export default function SaleDetailPage() {
     debtAmount: sale.debtAmount,
     cancelledAt: sale.cancelledAt,
   })
-  const customerLabel = sale.customerName || 'Khách lẻ'
+  const customerLabel = sale.customerName || 'Khách hàng'
 
   return (
     <section className="panel form-page sale-detail-page">
@@ -161,7 +162,7 @@ export default function SaleDetailPage() {
             <User size={18} strokeWidth={2.2} />
           </span>
           <div>
-            <span className="sale-meta-label">Khách hàng</span>
+            {sale.customerName && <span className="sale-meta-label">Khách hàng</span>}
             <strong>
               {sale.customerId ? (
                 <Link to={`/customers/${sale.customerId}`}>{customerLabel}</Link>
@@ -175,19 +176,14 @@ export default function SaleDetailPage() {
           <span className="sale-meta-icon items" aria-hidden>
             <Package size={18} strokeWidth={2.2} />
           </span>
-          <div>
-            <span className="sale-meta-label">Hàng trong đơn</span>
-            <strong>
-              {items.length} mặt · {qtyTotal} SP
-            </strong>
-          </div>
+          <strong>{qtyTotal} sản phẩm</strong>
         </div>
         <div className="sale-meta-card">
           <span className="sale-meta-icon money" aria-hidden>
             <Banknote size={18} strokeWidth={2.2} />
           </span>
-          <div>
-            <span className="sale-meta-label">Tổng thanh toán</span>
+          <div className="sale-meta-inline">
+            <strong>Tổng thanh toán</strong>
             <strong className="sale-meta-money">{formatMoney(sale.totalAmount)}</strong>
           </div>
         </div>
@@ -274,8 +270,10 @@ export default function SaleDetailPage() {
                   {it.barcode && <span className="sale-item-barcode">{it.barcode}</span>}
                 </td>
                 <td>
-                  <span className="sale-qty-pill">{it.qty}</span>
-                  {it.unitName && <span className="sale-unit">{it.unitName}</span>}
+                  <span className="sale-qty-with-unit">
+                    <span className="sale-qty-pill">{it.qty}</span>
+                    {it.unitName && <span className="sale-unit" title={it.unitName}>{it.unitName}</span>}
+                  </span>
                 </td>
                 <td className="sale-td-money">{formatMoney(it.unitPrice)}</td>
                 <td className="sale-td-line">{formatMoney(it.lineTotal)}</td>
@@ -313,11 +311,11 @@ export default function SaleDetailPage() {
         </div>
         {!sale.cancelledAt ? (
           <div className="sale-detail-foot-actions">
-            <button type="button" className="btn btn-tool" onClick={() => setConfirmAmend(true)}>
+            <button type="button" className="btn" onClick={() => setConfirmAmend(true)}>
               <ShoppingCart size={16} strokeWidth={2.2} aria-hidden />
               Về phiếu mua
             </button>
-            <button type="button" className="ghost ghost-danger" onClick={() => setConfirmCancel(true)}>
+            <button type="button" className="btn danger" onClick={() => setConfirmCancel(true)}>
               <Ban size={16} strokeWidth={2.2} aria-hidden />
               Hủy hóa đơn
             </button>

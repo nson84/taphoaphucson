@@ -10,14 +10,14 @@ import {
   toggleDateSort,
 } from '../../shared/amountSort'
 import { formatCustomerDisplayName } from '../../shared/customerName'
-import { formatMoney, formatMoneyInput, parseMoneyInput } from '../../shared/format'
+import { formatDate, formatMoney, formatMoneyInput, parseMoneyInput } from '../../shared/format'
 import { validatePayAmount } from '../../shared/moneyValidation'
 import { printReceipt } from '../../shared/print'
 import ConfirmDialog from '../../shared/ConfirmDialog'
-import DateTimeCell from '../../shared/DateTimeCell'
 import ExpandableTextCell from '../../shared/ExpandableTextCell'
 import Pagination from '../../shared/Pagination'
 import WaitingPaymentDialog from '../../shared/WaitingPaymentDialog'
+import InlineError from '../../shared/InlineError'
 
 /** Phân bổ số tiền trả vào các khoản còn nợ nhỏ nhất trước. */
 function allocatePayAmount(unpaidDebts, amount) {
@@ -323,7 +323,7 @@ export default function CustomerDetailPage() {
       } catch (qrErr) {
         qrNotice =
           qrErr.message ||
-          'Chưa có QR — vào Cài đặt, bật QR và điền số tài khoản / tên chủ TK.'
+          'Chưa có QR. Hãy chọn ảnh VietQR trong Cài đặt.'
       }
       setPrintPreview({
         items: unpaidItems,
@@ -372,7 +372,7 @@ export default function CustomerDetailPage() {
   }, [])
 
   if (!customer) {
-    return <section className="panel">{error || 'Đang tải...'}</section>
+    return <section className="panel">{error ? <InlineError className="error">{error}</InlineError> : 'Đang tải...'}</section>
   }
 
   function pickTrashSuggestion(c) {
@@ -397,12 +397,12 @@ export default function CustomerDetailPage() {
 
   return (
     <section className="panel">
-      <div className="panel-head">
+      <div className="panel-head customer-detail-head">
         <div>
           <Link className="form-back" to={inTrash ? '/trash' : '/'}>
             {inTrash ? '← Quay lại thùng rác' : '← Quay lại danh sách nợ & ghi nợ'}
           </Link>
-          <h1>{customerDisplayName}</h1>
+          <h1>{customerDisplayName.replace(/(\S)(\([^()]*\))$/, '$1 $2')}</h1>
           <p className="customer-balance-line">
             {inTrash ? 'Tổng đã trả: ' : 'Tổng còn nợ: '}
             <strong className={inTrash || openBalance <= 0 ? 'balance-paid' : 'balance-unpaid'}>
@@ -413,7 +413,7 @@ export default function CustomerDetailPage() {
         <div className="panel-actions">
           <button
             type="button"
-            className="btn btn-tool"
+            className="btn"
             disabled={
               noOpenDebt ||
               previewLoading ||
@@ -538,14 +538,17 @@ export default function CustomerDetailPage() {
               inputMode="numeric"
               className="datepicker-input"
               value={formatMoneyInput(payAmountDraft)}
-              onChange={(e) => setPayAmountDraft(parseMoneyInput(e.target.value).slice(0, 12))}
+              onChange={(e) => {
+                setPayAmountDraft(parseMoneyInput(e.target.value).slice(0, 12))
+                setError('')
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault()
                   openAmountCheckout()
                 }
               }}
-              placeholder="Vd: 17.000"
+              placeholder="Ví dụ: 17,000"
               aria-label="Số tiền khách muốn trả"
               disabled={noOpenDebt}
             />
@@ -580,10 +583,10 @@ export default function CustomerDetailPage() {
         </p>
       )}
 
-      {error && <p className="error">{error}</p>}
+      {error && <InlineError clear={setError} className="error">{error}</InlineError>}
 
       <div className="table-wrap">
-        <table>
+        <table className="customer-debt-table">
           <thead>
             <tr>
               {!inTrash && (
@@ -599,7 +602,7 @@ export default function CustomerDetailPage() {
                 </th>
               )}
               <th>Loại</th>
-              <th>Ngày giờ</th>
+              <th>Ngày</th>
               <th>Người lấy</th>
               <th>Số tiền</th>
               <th>Sản phẩm</th>
@@ -624,11 +627,11 @@ export default function CustomerDetailPage() {
                 )}
                 <td>
                   <span className={`debt-type-badge ${d.debtType === 'COMPANY' ? 'type-company' : 'type-personal'}`}>
-                    {d.debtType === 'COMPANY' ? 'Công ty' : 'Cá nhân'}
+                    {d.debtType === 'COMPANY' ? 'Xưởng' : 'Cá nhân'}
                   </span>
                 </td>
                 <td>
-                  <DateTimeCell value={d.occurredAt} />
+                  {formatDate(d.occurredAt)}
                 </td>
                 <td>
                   <ExpandableTextCell value={d.pickerName} title="Chi tiết người lấy" />
@@ -696,11 +699,11 @@ export default function CustomerDetailPage() {
       </div>
       <Pagination page={page} totalPages={debts.totalPages} onChange={setPage} />
 
-      <WaitingPaymentDialog
-        open={Boolean(checkout)}
+      {checkout && <WaitingPaymentDialog
+        open
         customerId={id}
-        items={checkout?.items || []}
-        payAmount={checkout?.mode === 'amount' ? checkout.amount : null}
+        items={checkout.items}
+        payAmount={checkout.mode === 'amount' ? checkout.amount : null}
         busy={batchBusy}
         onClose={() => setCheckout(null)}
         onComplete={completeCheckout}
@@ -715,7 +718,7 @@ export default function CustomerDetailPage() {
             autoPrint: true,
           })
         }}
-      />
+      />}
 
       {printPreview && (
         <DebtPrintPreview
@@ -903,7 +906,7 @@ function DebtPrintPreview({
             <p>
               <strong>Chưa có mã QR trên hóa đơn.</strong> {qrNotice || 'Cần bật QR trong Cài đặt.'}
             </p>
-            <Link className="btn" to="/settings">
+            <Link className="btn" to="/settings/bank-qr">
               Mở Cài đặt QR
             </Link>
           </div>

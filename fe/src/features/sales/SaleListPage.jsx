@@ -5,6 +5,7 @@ import { api } from '../../shared/api'
 import { formatDateTime, formatMoney } from '../../shared/format'
 import SalePayBadge from '../../shared/SalePayBadge'
 import Pagination from '../../shared/Pagination'
+import InlineError from '../../shared/InlineError'
 
 export default function SaleListPage() {
   const [page, setPage] = useState(0)
@@ -22,7 +23,7 @@ export default function SaleListPage() {
       <div className="panel-head sale-list-head">
         <h1 className="sale-list-title">Lịch sử bán hàng</h1>
         <div className="panel-actions">
-          <Link className="btn btn-tool" to="/sales/report">
+          <Link className="btn" to="/sales/report">
             <BarChart3 size={16} strokeWidth={2.25} aria-hidden />
             Báo cáo
           </Link>
@@ -32,7 +33,7 @@ export default function SaleListPage() {
           </Link>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <InlineError className="error">{error}</InlineError>}
       <div className="accent-table-wrap sale-list-table-wrap">
         <table className="accent-data-table sales-history-table">
           <colgroup>
@@ -55,7 +56,7 @@ export default function SaleListPage() {
           </thead>
           <tbody>
             {(data.content || []).map((s) => (
-              <tr key={s.id} className={s.cancelledAt ? 'row-paid' : ''}>
+              <tr key={s.id}>
                 <td className="sales-td-code" title={s.code}>{s.code}</td>
                 <td className="sales-td-time" title={formatDateTime(s.occurredAt)}>
                   {formatDateTime(s.occurredAt)}

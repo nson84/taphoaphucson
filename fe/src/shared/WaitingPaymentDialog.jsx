@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from './api'
 import ConfirmDialog from './ConfirmDialog'
-import { formatDateTime, formatMoney } from './format'
+import { formatDate, formatMoney } from './format'
+import InlineError from './InlineError'
 
 /**
  * Popup chờ khách thanh toán (QR) → chủ quán bấm hoàn thành để ghi sổ đã trả.
@@ -20,7 +22,7 @@ export default function WaitingPaymentDialog({
 }) {
   const [qr, setQr] = useState(null)
   const [qrNotice, setQrNotice] = useState('')
-  const [qrLoading, setQrLoading] = useState(false)
+  const [qrLoading, setQrLoading] = useState(open)
   const [error, setError] = useState('')
   /** null | 'print' | 'complete' */
   const [confirmAction, setConfirmAction] = useState(null)
@@ -46,6 +48,8 @@ export default function WaitingPaymentDialog({
     setQrLoading(true)
 
     ;(async () => {
+      await Promise.resolve()
+      if (cancelled) return
       try {
         const amount = Math.round(total)
         const data = await api(`/api/customers/${customerId}/debt-qr`, {
@@ -57,7 +61,7 @@ export default function WaitingPaymentDialog({
         if (!cancelled) {
           setQrNotice(
             e.message ||
-              'Chưa có QR — vào Cài đặt, bật QR và điền số tài khoản / tên chủ TK.',
+              'Không tạo được mã VietQR.',
           )
         }
       } finally {
@@ -125,7 +129,7 @@ export default function WaitingPaymentDialog({
             <table>
               <thead>
                 <tr>
-                  <th>Ngày giờ</th>
+                  <th>Ngày</th>
                   <th>Sản phẩm</th>
                   <th>Số tiền</th>
                   <th>Trừ lần này</th>
@@ -138,7 +142,7 @@ export default function WaitingPaymentDialog({
                   const partial = apply < debtAmt
                   return (
                     <tr key={d.id}>
-                      <td>{formatDateTime(d.occurredAt)}</td>
+                      <td>{formatDate(d.occurredAt)}</td>
                       <td>{d.productNote || '—'}</td>
                       <td className="waiting-payment-amount">{formatMoney(d.amount)}</td>
                       <td className="waiting-payment-amount">
@@ -157,25 +161,26 @@ export default function WaitingPaymentDialog({
             <strong className="balance-unpaid">{formatMoney(total)}</strong>
           </p>
 
-          <div className="waiting-payment-qr">
+          {(qrLoading || qr?.qrImageUrl || qrNotice) && <div className="waiting-payment-qr">
             {qrLoading && <p className="muted">Đang tạo mã QR…</p>}
             {!qrLoading && qr?.qrImageUrl && (
-              <img className="waiting-payment-qr-img" src={qr.qrImageUrl} alt="VietQR thanh toán" />
+              <>
+                <img className="waiting-payment-qr-img" src={qr.qrImageUrl} alt="QR chuyển khoản" />
+                {qr.transferContent && <p className="muted">Nội dung chuyển khoản: {qr.transferContent}</p>}
+              </>
             )}
-            {!qrLoading && !qr?.qrImageUrl && (
-              <p className="error">{qrNotice || 'Không tạo được mã QR.'}</p>
+            {!qrLoading && qrNotice === 'Chưa bật QR chuyển khoản' && (
+              <p className="muted">QR đang tắt. Bạn có thể ghi nhận tiền mặt hoặc bật QR trong <Link to="/settings/bank-qr">Cài đặt QR chuyển khoản</Link>.</p>
             )}
-          </div>
+            {!qrLoading && qrNotice && qrNotice !== 'Chưa bật QR chuyển khoản' && <InlineError className="error">{qrNotice}</InlineError>}
+          </div>}
 
-          {error && <p className="error">{error}</p>}
+          {error && <InlineError className="error">{error}</InlineError>}
 
           <div className="actions waiting-payment-actions">
-            <button type="button" className="btn-cancel" onClick={onClose} disabled={busy}>
-              Hủy
-            </button>
             <button
               type="button"
-              className="ghost"
+              className="btn"
               disabled={busy || qrLoading}
               onClick={() => setConfirmAction('print')}
             >
@@ -188,6 +193,9 @@ export default function WaitingPaymentDialog({
               disabled={busy}
             >
               {busy ? 'Đang xử lý…' : 'Hoàn thành thanh toán'}
+            </button>
+            <button type="button" className="btn-cancel" onClick={onClose} disabled={busy}>
+              Hủy
             </button>
           </div>
         </div>

@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, FileUp, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { api, apiUpload } from '../../shared/api'
-import { formatDateTime, formatMoney } from '../../shared/format'
+import { formatMoney } from '../../shared/format'
 import ConfirmDialog from '../../shared/ConfirmDialog'
+import DateTimeCell from '../../shared/DateTimeCell'
 import Pagination from '../../shared/Pagination'
-import ProductThumb from '../../shared/ProductThumb'
 import { useToast } from '../../shared/ToastContext'
 import { usePosBarcodeWedge } from '../pos/usePosBarcodeWedge'
+import ProductPdfButton from './ProductPdfButton'
+import InlineError from '../../shared/InlineError'
 
 /** Chia tên hàng tối đa 8 từ / dòng để dễ đọc trong bảng. */
 function wrapName(name, wordsPerLine = 8) {
@@ -91,6 +93,9 @@ function NormalizePreviewBody({ preview }) {
           không nhận ra → nhóm &quot;Khác&quot;. <strong>Không hoàn tác.</strong>
         </p>
       )}
+      {!nothing && preview.pinConfigured === false && (
+        <p><Link to="/settings/pin">Đặt mã PIN trong Cài đặt</Link> để xác nhận chuẩn hóa.</p>
+      )}
       {samples.length > 0 && (
         <div className="normalize-samples-wrap">
           <p className="normalize-samples-title">Ví dụ sẽ đổi (một phần):</p>
@@ -126,6 +131,7 @@ export default function ProductListPage() {
   const toast = useToast()
   const navigate = useNavigate()
   const fileRef = useRef(null)
+  const importPinRef = useRef('')
   const searchWrapRef = useRef(null)
   const searchRef = useRef(null)
   /** Phím máy quét (cách nhau rất ngắn) — mở sửa hàng, không xổ gợi ý. */
@@ -139,14 +145,16 @@ export default function ProductListPage() {
   const [data, setData] = useState({ content: [], totalPages: 0, totalElements: 0 })
   const [error, setError] = useState('')
   const [importing, setImporting] = useState(false)
+  const [confirmImport, setConfirmImport] = useState(false)
+  const [verifyingImportPin, setVerifyingImportPin] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [codeType, setCodeType] = useState('all')
   const [stats, setStats] = useState(null)
   const [confirmDeleteFake, setConfirmDeleteFake] = useState(false)
   const [deletingFake, setDeletingFake] = useState(false)
-  const [stockThreshold, setStockThreshold] = useState(10)
 
   const [normalizePreview, setNormalizePreview] = useState(null)
+  const [loadingNormalizePreview, setLoadingNormalizePreview] = useState(false)
   const [normalizing, setNormalizing] = useState(false)
   const [codeFilterOpen, setCodeFilterOpen] = useState(false)
   const codeFilterRef = useRef(null)
@@ -157,14 +165,14 @@ export default function ProductListPage() {
 
   const codeFilterLabels = {
     all: `Tất cả mã${stats ? ` (${stats.total})` : ''}`,
-    fake: `Mã ảo / nội bộ${stats ? ` (${stats.fake})` : ''}`,
+    fake: `Mã ảo${stats ? ` (${stats.fake})` : ''}`,
     real: `Mã vạch thật${stats ? ` (${stats.real})` : ''}`,
-    nobarcode: `Không có mã vạch${stats ? ` (${stats.nobarcode ?? 0})` : ''}`,
+    catalog_nobarcode: `Không có mã vạch${stats ? ` (${stats.catalogNoBarcode})` : ''}`,
     barcodeName: `Tên hàng dạng mã vạch${stats ? ` (${stats.barcodeName ?? 0})` : ''}`,
     noCost: 'Chưa có giá vốn',
   }
 
-  const codeFilterOptions = ['all', 'fake', 'real', 'nobarcode', 'barcodeName', 'noCost']
+  const codeFilterOptions = ['all', 'fake', 'real', 'catalog_nobarcode', 'barcodeName', 'noCost']
 
   useEffect(() => {
     function onDocClick(e) {
@@ -294,10 +302,18 @@ export default function ProductListPage() {
   }
 
   async function openNormalize() {
+    setLoadingNormalizePreview(true)
     try {
-      setNormalizePreview(await api('/api/products/normalize/preview?limit=8'))
+      const webPreview = import.meta.env.DEV && import.meta.env.MODE === 'pos-preview'
+      const [preview, pinConfigured] = await Promise.all([
+        api('/api/products/normalize/preview?limit=8'),
+        webPreview ? api('/api/profile/pin') : true,
+      ])
+      setNormalizePreview({ ...preview, pinConfigured })
     } catch (err) {
       toast.error(err.message)
+    } finally {
+      setLoadingNormalizePreview(false)
     }
   }
 
@@ -348,9 +364,6 @@ export default function ProductListPage() {
     api('/api/products/code-stats')
       .then(setStats)
       .catch(() => setStats(null))
-    api('/api/settings/inventory')
-      .then((d) => setStockThreshold(Number(d.threshold) || 10))
-      .catch(() => setStockThreshold(10))
   }, [reloadKey])
 
   useEffect(() => {
@@ -371,15 +384,37 @@ export default function ProductListPage() {
       .catch((e) => setError(e.message))
   }, [query, page, codeType, reloadKey])
 
+  async function chooseImportFile(pin) {
+    if (verifyingImportPin) return
+    setVerifyingImportPin(true)
+    try {
+      await api('/api/profile/pin/verify', { method: 'POST', body: JSON.stringify({ pin }) })
+      const input = fileRef.current
+      if (!input) return
+      importPinRef.current = pin
+      setConfirmImport(false)
+      input.click()
+    } finally {
+      setVerifyingImportPin(false)
+    }
+  }
+
   async function onImportFile(e) {
     const file = e.target.files?.[0]
+    const pin = importPinRef.current
+    importPinRef.current = ''
     e.target.value = ''
     if (!file) return
+    if (!pin) {
+      toast.error('Vui lòng xác nhận mã PIN trước khi nhập Excel.')
+      return
+    }
     setImporting(true)
     setError('')
     try {
       const fd = new FormData()
       fd.append('file', file)
+      fd.append('pin', pin)
       const res = await apiUpload('/api/products/import', fd)
       toast.success(
         `Nhập xong: tạo ${res.created}, cập nhật ${res.updated}, bỏ qua ${res.skipped}, mã quét ${res.barcodes}`,
@@ -389,11 +424,16 @@ export default function ProductListPage() {
       }
       setReloadKey((k) => k + 1)
     } catch (err) {
-      setError(err.message || 'Nhập Excel thất bại')
+      const message = err.message || 'Nhập Excel thất bại'
+      setError(message)
+      toast.error(message)
     } finally {
       setImporting(false)
     }
   }
+
+  const canApplyNormalize = normalizePreview?.pinConfigured !== false &&
+    (normalizePreview?.nameChanged > 0 || normalizePreview?.categoryChanged > 0)
 
   return (
     <section className="panel product-list-page">
@@ -501,9 +541,9 @@ export default function ProductListPage() {
             </ul>
           )}
         </div>
-        <button type="button" className="btn btn-tool" onClick={openNormalize}>
+        <button type="button" className="btn btn-tool" onClick={openNormalize} disabled={loadingNormalizePreview}>
           <Sparkles size={16} strokeWidth={2} aria-hidden />
-          Chuẩn hóa tên &amp; nhóm
+          {loadingNormalizePreview ? 'Đang phân tích…' : 'Chuẩn hóa tên & nhóm'}
         </button>
         {(stats?.fake > 0 || stats?.internalSku > 0) && (
           <button type="button" className="btn danger" onClick={() => setConfirmDeleteFake(true)}>
@@ -517,27 +557,31 @@ export default function ProductListPage() {
           accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           hidden
           onChange={onImportFile}
+          onCancel={() => { importPinRef.current = '' }}
         />
         <button
           type="button"
           className="btn btn-import"
           disabled={importing}
-          onClick={() => fileRef.current?.click()}
+          onClick={() => {
+            importPinRef.current = ''
+            setConfirmImport(true)
+          }}
         >
           <FileUp size={16} strokeWidth={2} aria-hidden />
           {importing ? 'Đang nhập…' : 'Nhập Excel'}
         </button>
+        <ProductPdfButton />
         <Link className="btn btn-create" to="/products/new">
           <Plus size={18} strokeWidth={2.25} aria-hidden />
           Tạo mới
         </Link>
       </div>
-      {error && <p className="error" style={{ whiteSpace: 'pre-wrap' }}>{error}</p>}
+      {error && <InlineError className="error" style={{ whiteSpace: 'pre-wrap' }}>{error}</InlineError>}
       <div className="table-wrap accent-table-wrap product-list-table-wrap">
         <table className="product-list-table accent-data-table">
           <thead>
             <tr>
-              <th className="product-col-thumb" />
               <th>Mã hàng</th>
               <th>Tên hàng</th>
               <th>Nhóm</th>
@@ -550,21 +594,12 @@ export default function ProductListPage() {
             </tr>
           </thead>
           <tbody>
-            {(data.content || []).map((p) => {
-              const stock = Number(p.stockQty) || 0
-              const low = p.active !== false && stock > 0 && stock < stockThreshold
-              return (
-              <tr
-                key={p.id}
-                className={[!p.active ? 'row-paid' : '', low ? 'row-low-stock' : ''].filter(Boolean).join(' ')}
-              >
-                <td className="product-col-thumb">
-                  <ProductThumb productId={p.id} hasImage={p.hasImage} alt={p.name} />
-                </td>
+            {(data.content || []).map((p) => (
+              <tr key={p.id} className={!p.active ? 'row-paid' : ''}>
                 <td className="mono product-col-code">
                   {p.sku || p.barcode}
-                  {p.barcode && p.barcode !== p.sku ? <div className="muted">{p.barcode}</div> : null}
-                  {p.hasPhysicalBarcode === false && (
+                  {p.sku && p.barcode && p.barcode !== p.sku ? <div className="muted">{p.barcode}</div> : null}
+                  {p.hasPhysicalBarcode === false && !p.realBarcode && (
                     <span className="code-badge code-badge-nobarcode">Không mã vạch</span>
                   )}
                   {!p.realBarcode && <span className="code-badge code-badge-fake">Mã ảo</span>}
@@ -576,14 +611,14 @@ export default function ProductListPage() {
                 <td className="product-col-cat">{p.category || '—'}</td>
                 <td className="product-col-money">{formatMoney(p.sellPrice)}</td>
                 <td className="product-col-money">{formatMoney(p.costPrice)}</td>
-                <td className={`product-col-stock${low ? ' stock-low' : ''}`}>{stock}</td>
+                <td className="product-col-stock">{Number(p.stockQty) || 0}</td>
                 <td className="product-col-unit">
                   {p.unit || '—'}
                   {(p.units || []).length > 1 ? (
                     <span className="muted"> +{(p.units || []).length - 1}</span>
                   ) : null}
                 </td>
-                <td className="product-col-time">{formatDateTime(p.createdAt)}</td>
+                <td className="product-col-time"><DateTimeCell value={p.createdAt} /></td>
                 <td className="product-col-action">
                   <Link className="btn product-edit-btn" to={`/products/${p.id}/edit`}>
                     <Pencil size={15} strokeWidth={2} aria-hidden />
@@ -591,21 +626,34 @@ export default function ProductListPage() {
                   </Link>
                 </td>
               </tr>
-              )
-            })}
+            ))}
             {(!data.content || data.content.length === 0) && (
               <tr>
-                <td colSpan={10}>Chưa có hàng hóa</td>
+                <td colSpan={9}>Chưa có hàng hóa</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
       <Pagination page={page} totalPages={data.totalPages || 0} onChange={setPage} />
+      {confirmImport && (
+        <ConfirmDialog
+          open
+          title="Xác nhận nhập Excel"
+          message="Nhập mã PIN để chọn tệp Excel cần nhập."
+          confirmLabel="Chọn tệp"
+          requirePin
+          busy={verifyingImportPin}
+          onClose={() => {
+            if (!verifyingImportPin) setConfirmImport(false)
+          }}
+          onConfirm={chooseImportFile}
+        />
+      )}
       <ConfirmDialog
         open={confirmDeleteFake}
         title="Xóa mã ảo?"
-        message={`Xóa hẳn ${stats?.fake || 0} hàng chỉ có mã nội bộ (SP…, QM…) hoặc mã vạch sai khỏi DB; bỏ mã nội bộ khỏi ${stats?.internalSku || 0} hàng có mã vạch thật (hàng vẫn giữ). Hóa đơn cũ vẫn giữ tên/mã đã bán. Không hoàn tác được.`}
+        message={`Xóa hẳn ${stats?.fake || 0} hàng mã ảo và bỏ mã có ký tự ngoài chữ số khỏi ${stats?.internalSku || 0} hàng có mã vạch thật. Hóa đơn cũ vẫn giữ tên và mã đã bán.`}
         confirmLabel="Xóa"
         requirePin
         danger
@@ -618,12 +666,8 @@ export default function ProductListPage() {
         title="Chuẩn hóa tên & nhóm hàng?"
         cardClassName="modal-card--normalize"
         confirmLabel="Chuẩn hóa"
-        requirePin={
-          (normalizePreview?.nameChanged || 0) > 0 || (normalizePreview?.categoryChanged || 0) > 0
-        }
-        hideConfirm={
-          (normalizePreview?.nameChanged || 0) === 0 && (normalizePreview?.categoryChanged || 0) === 0
-        }
+        requirePin={canApplyNormalize}
+        hideConfirm={!canApplyNormalize}
         busy={normalizing}
         onClose={() => setNormalizePreview(null)}
         onConfirm={applyNormalize}

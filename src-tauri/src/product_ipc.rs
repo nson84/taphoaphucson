@@ -94,6 +94,7 @@ pub(crate) struct CodeStatsView {
     real: i64,
     fake: i64,
     nobarcode: i64,
+    catalog_no_barcode: i64,
     no_cost: i64,
     barcode_name: i64,
     internal_sku: i64,
@@ -195,8 +196,14 @@ fn read_stats(db: &rusqlite::Connection) -> Result<CodeStatsView, String> {
                 count(*) FILTER (WHERE cost_price = 0),
                 count(*) FILTER (WHERE length(trim(name)) IN (8, 12, 13, 14)
                                   AND trim(name) NOT GLOB '*[^0-9]*'),
-                count(*) FILTER (WHERE real_barcode = 1 AND sku <> barcode COLLATE NOCASE),
-                count(*)
+                count(*) FILTER (WHERE real_barcode = 1 AND (
+                    sku GLOB '*[^0-9]*' OR barcode GLOB '*[^0-9]*' OR EXISTS (
+                        SELECT 1 FROM product_barcodes b
+                        WHERE b.product_id = products.id AND b.code GLOB '*[^0-9]*'
+                    )
+                )),
+                count(*),
+                count(*) FILTER (WHERE has_physical_barcode = 0 AND real_barcode IS NOT 1)
          FROM products",
         [],
         |row| {
@@ -204,6 +211,7 @@ fn read_stats(db: &rusqlite::Connection) -> Result<CodeStatsView, String> {
                 real: row.get(0)?,
                 fake: row.get(1)?,
                 nobarcode: row.get(2)?,
+                catalog_no_barcode: row.get(7)?,
                 no_cost: row.get(3)?,
                 barcode_name: row.get(4)?,
                 internal_sku: row.get(5)?,
@@ -217,6 +225,14 @@ fn read_stats(db: &rusqlite::Connection) -> Result<CodeStatsView, String> {
 #[tauri::command]
 pub(crate) async fn preview_products(
     state: State<'_, PreviewState>,
+    token: String,
+    options: ProductOptions,
+) -> Result<ProductPageView, String> {
+    products(&state, token, options)
+}
+
+pub(crate) fn products(
+    state: &PreviewState,
     token: String,
     options: ProductOptions,
 ) -> Result<ProductPageView, String> {
@@ -251,6 +267,14 @@ pub(crate) async fn preview_product(
     token: String,
     id: String,
 ) -> Result<ProductView, String> {
+    product(&state, token, id)
+}
+
+pub(crate) fn product(
+    state: &PreviewState,
+    token: String,
+    id: String,
+) -> Result<ProductView, String> {
     state.with_session(&token, |db| {
         product_read::get(db, id_arg(&id)?)
             .map_err(read_error)?
@@ -262,6 +286,14 @@ pub(crate) async fn preview_product(
 #[tauri::command]
 pub(crate) async fn preview_product_by_barcode(
     state: State<'_, PreviewState>,
+    token: String,
+    barcode: String,
+) -> Result<ProductView, String> {
+    product_by_barcode(&state, token, barcode)
+}
+
+pub(crate) fn product_by_barcode(
+    state: &PreviewState,
     token: String,
     barcode: String,
 ) -> Result<ProductView, String> {
@@ -284,6 +316,15 @@ pub(crate) async fn preview_product_barcode_check(
     barcode: String,
     exclude_id: Option<String>,
 ) -> Result<BarcodeCheckView, String> {
+    product_barcode_check(&state, token, barcode, exclude_id)
+}
+
+pub(crate) fn product_barcode_check(
+    state: &PreviewState,
+    token: String,
+    barcode: String,
+    exclude_id: Option<String>,
+) -> Result<BarcodeCheckView, String> {
     state.with_session(&token, |db| {
         let exclude_id = exclude_id.as_deref().map(id_arg).transpose()?;
         product_read::check_barcode(db, &barcode, exclude_id)
@@ -295,6 +336,13 @@ pub(crate) async fn preview_product_barcode_check(
 #[tauri::command]
 pub(crate) async fn preview_product_code_stats(
     state: State<'_, PreviewState>,
+    token: String,
+) -> Result<CodeStatsView, String> {
+    product_code_stats(&state, token)
+}
+
+pub(crate) fn product_code_stats(
+    state: &PreviewState,
     token: String,
 ) -> Result<CodeStatsView, String> {
     state.with_session(&token, |db| read_stats(db))
@@ -331,17 +379,26 @@ mod tests {
                   has_physical_barcode, created_at, updated_at)
              VALUES ('123', 'SKU', '00123456', 0, 0, 1, 1, 1, 'c', 'u'),
                     ('ABC', NULL, 'Hàng', 1, 0, 0, 0, 0, 'c', 'u'),
-                    ('999', NULL, 'Khác', 1, 0, 1, NULL, 1, 'c', 'u');",
+                    ('999', NULL, 'Khác', 1, 0, 1, NULL, 1, 'c', 'u'),
+                    ('456', '789', 'Hai mã số', 1, 0, 1, 1, 0, 'c', 'u');
+             INSERT INTO product_barcodes (product_id, code, kind)
+             VALUES (4, '789', 'SKU');",
         )
         .unwrap();
         let stats = read_stats(&db).unwrap();
         assert_eq!(
             (stats.real, stats.fake, stats.nobarcode, stats.total),
-            (1, 1, 1, 3)
+            (2, 1, 2, 4)
         );
         assert_eq!(
             (stats.no_cost, stats.barcode_name, stats.internal_sku),
             (1, 1, 1)
         );
+        let pos = product_read::search(&mut db, "", false, "nobarcode", 0, 20).unwrap();
+        let catalog = product_read::search(&mut db, "", false, "catalog_nobarcode", 0, 20).unwrap();
+        assert_eq!(pos.total_elements, stats.nobarcode);
+        assert_eq!(catalog.total_elements, stats.catalog_no_barcode);
+        assert_eq!(catalog.total_elements, 1);
+        assert_eq!(catalog.content[0].barcode, "ABC");
     }
 }

@@ -49,13 +49,18 @@ mod sale_read_ipc;
 mod sale_replace;
 mod sale_report;
 mod sale_write_ipc;
+mod shop_name;
 mod summary_read;
 mod trash;
+mod vietqr;
+#[cfg(debug_assertions)]
+mod web_preview;
 
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/001_sales_core.sql"),
     include_str!("../migrations/002_catalog.sql"),
     include_str!("../migrations/003_accounts_and_payments.sql"),
+    include_str!("../migrations/004_debt_batches.sql"),
 ];
 
 fn open_preview(path: &Path) -> rusqlite::Result<Connection> {
@@ -85,6 +90,15 @@ fn apply_migrations(db: &mut Connection, migrations: &[&str]) -> rusqlite::Resul
 }
 
 fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--web-preview")) {
+        if let Err(error) = web_preview::run() {
+            eprintln!("Không thể chạy web thử: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     tauri::Builder::default()
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -163,12 +177,15 @@ fn main() {
             preview_ipc::preview_summary,
             preview_ipc::preview_inventory,
             preview_ipc::preview_update_inventory,
+            shop_name::preview_shop_name,
+            shop_name::preview_update_shop_name,
             preview_ipc::preview_customer,
             preview_ipc::preview_create_customer,
             preview_ipc::preview_update_customer,
             preview_ipc::preview_delete_customer,
             preview_ipc::preview_customers,
             preview_ipc::preview_create_debt,
+            preview_ipc::preview_create_debt_batch,
             preview_ipc::preview_update_debt,
             preview_ipc::preview_debt,
             preview_ipc::preview_search_debts,

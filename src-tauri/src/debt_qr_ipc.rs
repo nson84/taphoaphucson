@@ -38,8 +38,9 @@ fn error_message(error: Error) -> String {
     match error {
         Error::Disabled => "Chưa bật QR chuyển khoản",
         Error::InvalidConfig => "Cấu hình ngân hàng của cửa hàng chưa hợp lệ",
+        Error::InvalidImage => "Không đọc được ảnh VietQR đã lưu. Hãy chọn lại ảnh trong Cài đặt QR chuyển khoản.",
         Error::MissingCustomer => "Không tìm thấy khách hàng",
-        Error::InvalidAmount => "Số tiền phải từ 1.000 đ và là bội số của 500 đ",
+        Error::InvalidAmount => "Số tiền phải từ 1,000 đ và là bội số của 500 đ",
         Error::MissingPayment => "Không tìm thấy mã QR",
         Error::InactivePayment => "Mã QR đã hết hiệu lực",
         Error::NoCodeAvailable | Error::Database => "Không thể xử lý mã QR",
@@ -58,12 +59,22 @@ pub(crate) async fn preview_create_debt_qr(
     id: String,
     amount: i64,
 ) -> Result<DebtQrView, String> {
+    create_debt_qr(&state, token, id, amount)
+}
+
+pub(crate) fn create_debt_qr(
+    state: &PreviewState,
+    token: String,
+    id: String,
+    amount: i64,
+) -> Result<DebtQrView, String> {
     state.with_session(&token, |db| {
         let id = id
             .parse::<i64>()
             .map_err(|_| error_message(Error::MissingCustomer))?;
         let amount = amount
             .checked_mul(100)
+            .filter(|amount| *amount > 0)
             .ok_or_else(|| error_message(Error::InvalidAmount))?;
         debt_qr::create(db, id, amount, &now())
             .map(DebtQrView::from)
@@ -74,6 +85,14 @@ pub(crate) async fn preview_create_debt_qr(
 #[tauri::command]
 pub(crate) async fn preview_mark_debt_qr_used(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+) -> Result<DebtQrView, String> {
+    mark_debt_qr_used(&state, token, id)
+}
+
+pub(crate) fn mark_debt_qr_used(
+    state: &PreviewState,
     token: String,
     id: String,
 ) -> Result<DebtQrView, String> {

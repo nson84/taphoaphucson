@@ -1,6 +1,7 @@
 import { useToast } from '../../shared/ToastContext'
 import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
+import InlineError from '../../shared/InlineError'
 
 export default function InventorySettings() {
   const toast = useToast()
@@ -63,6 +64,7 @@ export default function InventorySettings() {
           <label className="inventory-toggle full">
             <input
               type="checkbox"
+              className="round-checkbox"
               checked={invEnabled}
               onChange={(e) => setInvEnabled(e.target.checked)}
             />
@@ -89,7 +91,7 @@ export default function InventorySettings() {
             {invBusy ? 'Đang lưu…' : 'Lưu cảnh báo tồn kho'}
           </button>
         </div>
-        {invError && <p className="error">{invError}</p>}
+        {invError && <InlineError className="error">{invError}</InlineError>}
         {invSuccess && <p className="success">{invSuccess}</p>}
       </div>
     </form>

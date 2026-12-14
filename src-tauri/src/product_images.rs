@@ -79,7 +79,7 @@ fn failed() -> String {
     "Không thể xử lý ảnh hàng hóa".into()
 }
 
-fn image_kind(bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
+pub(crate) fn image_kind(bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
     if bytes.starts_with(b"\xFF\xD8\xFF") {
         Ok(("jpg", "image/jpeg"))
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -163,6 +163,16 @@ pub(crate) async fn preview_product_image(
     product_id: String,
     variant_id: Option<String>,
 ) -> Result<String, String> {
+    product_image(&state, &root, token, product_id, variant_id)
+}
+
+pub(crate) fn product_image(
+    state: &PreviewState,
+    root: &ImageRoot,
+    token: String,
+    product_id: String,
+    variant_id: Option<String>,
+) -> Result<String, String> {
     let target = Target::parse(product_id, variant_id)?;
     state.with_session(&token, |db| {
         let name = target
@@ -183,6 +193,17 @@ pub(crate) async fn preview_save_product_image(
     variant_id: Option<String>,
     content: String,
 ) -> Result<(), String> {
+    save_product_image(&state, &root, token, product_id, variant_id, content)
+}
+
+pub(crate) fn save_product_image(
+    state: &PreviewState,
+    root: &ImageRoot,
+    token: String,
+    product_id: String,
+    variant_id: Option<String>,
+    content: String,
+) -> Result<(), String> {
     let target = Target::parse(product_id, variant_id)?;
     state.with_session(&token, |db| {
         if content.len() > MAX_IMAGE.div_ceil(3) * 4 {
@@ -196,6 +217,15 @@ pub(crate) async fn preview_save_product_image(
 #[tauri::command]
 pub(crate) async fn preview_delete_product_image(
     state: State<'_, PreviewState>,
+    token: String,
+    product_id: String,
+    variant_id: Option<String>,
+) -> Result<(), String> {
+    delete_product_image(&state, token, product_id, variant_id)
+}
+
+pub(crate) fn delete_product_image(
+    state: &PreviewState,
     token: String,
     product_id: String,
     variant_id: Option<String>,

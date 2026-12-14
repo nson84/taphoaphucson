@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Eye, Plus, Search, X } from 'lucide-react'
+import { Eye, Plus } from 'lucide-react'
 import { api } from '../../shared/api'
 import {
   AMOUNT_SORT_DESC,
@@ -11,8 +11,9 @@ import { formatCustomerDisplayName } from '../../shared/customerName'
 import { formatParentRefLabel } from '../../shared/parentRef'
 import { formatMoney } from '../../shared/format'
 import Pagination from '../../shared/Pagination'
-import KindFilterButtons from '../../shared/KindFilterButtons'
+import KindFilterSelect from '../../shared/KindFilterSelect'
 import { KIND_FILTER_ALL, appendKindFilterQueryParams, customerSuggestUrl } from '../../shared/kindFilter'
+import InlineError from '../../shared/InlineError'
 
 const PAGE_SIZE = 20
 
@@ -46,13 +47,13 @@ export default function SummaryPage() {
 
   useEffect(() => {
     const q = draft.trim()
+    const seq = ++suggestSeq.current
     if (q.length < 1) {
       setSuggestions([])
       setShowSuggest(false)
       setSuggestLoading(false)
       return
     }
-    const seq = ++suggestSeq.current
     setSuggestLoading(true)
     const t = setTimeout(() => {
       api(customerSuggestUrl(q, kindFilter))
@@ -83,20 +84,20 @@ export default function SummaryPage() {
   }, [])
 
   function applySearch(e) {
-    e?.preventDefault()
+    e.preventDefault()
     setPage(0)
     setQuery(draft.trim())
     setShowSuggest(false)
   }
 
-  function clearSearch() {
-    setDraft('')
-    setQuery('')
-    setPage(0)
-    setSuggestions([])
-    setShowSuggest(false)
-    setKindFilter(KIND_FILTER_ALL)
-    setError('')
+  function onSearchInputChange(e) {
+    const next = e.target.value
+    setDraft(next)
+    if (!next.trim() && query) {
+      setQuery('')
+      setPage(0)
+      setError('')
+    }
   }
 
   function onKindFilterChange(next) {
@@ -152,8 +153,9 @@ export default function SummaryPage() {
               type="search"
               className="summary-search-input"
               placeholder="Tìm tên khách..."
+              aria-label="Tìm tên khách"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={onSearchInputChange}
               onFocus={() => {
                 if (suggestions.length > 0) setShowSuggest(true)
               }}
@@ -186,17 +188,9 @@ export default function SummaryPage() {
             )}
           </div>
           <div className="summary-toolbar-actions">
-            <button type="submit" className="btn btn-search">
-              <Search size={16} strokeWidth={2.25} aria-hidden />
-              Tìm kiếm
-            </button>
-            <button type="button" className="btn-cancel" onClick={clearSearch}>
-              <X size={16} strokeWidth={2.25} aria-hidden />
-              Xóa
-            </button>
             <button
               type="button"
-              className="ghost amount-sort-btn"
+              className="amount-sort-btn"
               onClick={() => {
                 setPage(0)
                 setAmountSort((s) => toggleAmountSort(s))
@@ -205,12 +199,12 @@ export default function SummaryPage() {
             >
               {amountSortLabel(amountSort)}
             </button>
-            <KindFilterButtons value={kindFilter} onChange={onKindFilterChange} />
+            <KindFilterSelect value={kindFilter} onChange={onKindFilterChange} />
           </div>
         </div>
       </form>
 
-      {error && <p className="error">{error}</p>}
+      {error && <InlineError className="error">{error}</InlineError>}
 
       <div className="table-wrap accent-table-wrap summary-table-wrap">
         <table className="summary-table accent-data-table">
@@ -235,7 +229,7 @@ export default function SummaryPage() {
                   </span>
                 </td>
                 <td className="summary-td-action">
-                  <Link className="btn btn-info summary-detail-btn" to={`/customers/${c.id}`}>
+                  <Link className="btn summary-detail-btn" to={`/customers/${c.id}`}>
                     <Eye size={15} strokeWidth={2} aria-hidden />
                     Chi tiết
                   </Link>

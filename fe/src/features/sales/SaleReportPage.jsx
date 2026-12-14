@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { History } from 'lucide-react'
 import DatePicker from 'react-datepicker'
 import { api } from '../../shared/api'
+import Pagination from '../../shared/Pagination'
 import { aggregateRows, formatReportMoney as formatMoney } from './reportMoney'
 import { useToast } from '../../shared/ToastContext'
 import {
@@ -29,6 +30,7 @@ const GROUP_OPTIONS = [
 
 const DAY_FORMAT = 'dd/MM/yyyy'
 const MONTH_FORMAT = "'Tháng' M/yyyy"
+const PAGE_SIZE = 30
 
 function vnNow() {
   return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }))
@@ -189,6 +191,7 @@ export default function SaleReportPage() {
   const [month, setMonth] = useState(currentMonthStr)
   const [year, setYear] = useState(currentYearStr)
   const [report, setReport] = useState(null)
+  const [page, setPage] = useState(0)
   const [pickerKeys, setPickerKeys] = useState({ fromDay: 0, toDay: 0, month: 0 })
   const swapToastLock = useRef(false)
 
@@ -221,16 +224,29 @@ export default function SaleReportPage() {
   }, [group, fromDay, toDay, toast])
 
   useEffect(() => {
+    setPage(0)
+  }, [from, to, group])
+
+  useEffect(() => {
     if (from > to) return
+    let current = true
     api(`/api/sales/report?from=${from}&to=${to}`)
-      .then(setReport)
+      .then((result) => {
+        if (current) setReport(result)
+      })
       .catch((e) => {
+        if (!current) return
         setReport(null)
         toast.error(e.message || 'Không tải được báo cáo')
       })
+    return () => { current = false }
   }, [from, to, toast])
 
   const rows = useMemo(() => aggregateRows(report?.byDay, group), [report, group])
+  const totalPages = Math.ceil(rows.length / PAGE_SIZE)
+  const activePage = Math.min(page, Math.max(0, totalPages - 1))
+  const startRow = activePage * PAGE_SIZE
+  const visibleRows = rows.slice(startRow, startRow + PAGE_SIZE)
 
   const periodCol =
     group === GROUP.DAY ? 'Ngày' : group === GROUP.MONTH ? 'Tháng' : 'Năm'
@@ -253,14 +269,9 @@ export default function SaleReportPage() {
   return (
     <section className="panel sale-report-page">
       <div className="panel-head sale-report-head">
-        <div>
-          <h1 className="sale-report-title">Báo cáo bán hàng</h1>
-          <p className="sale-report-sub muted">
-            Doanh thu, vốn và lãi — xem theo ngày, tháng hoặc năm.
-          </p>
-        </div>
+        <h1 className="sale-report-title">Báo cáo bán hàng</h1>
         <div className="panel-actions">
-          <Link className="btn btn-info" to="/sales">
+          <Link className="btn sale-report-history" to="/sales">
             <History size={16} strokeWidth={2.25} aria-hidden />
             Lịch sử
           </Link>
@@ -338,19 +349,15 @@ export default function SaleReportPage() {
           <div className="summary-kpi sale-report-kpi">
             <div className="summary-kpi-card sale-report-kpi-card">
               <span className="summary-kpi-label">Doanh thu</span>
-              <strong className="summary-kpi-value sale-report-kpi-accent">
-                {formatMoney(report.revenue)}
-              </strong>
+              <strong className="summary-kpi-value">{formatMoney(report.revenue)}</strong>
             </div>
             <div className="summary-kpi-card sale-report-kpi-card">
               <span className="summary-kpi-label">Vốn</span>
               <strong className="summary-kpi-value">{formatMoney(report.cost)}</strong>
             </div>
-            <div className="summary-kpi-card sale-report-kpi-card sale-report-kpi-card--highlight">
+            <div className="summary-kpi-card sale-report-kpi-card">
               <span className="summary-kpi-label">Lãi ước tính</span>
-              <strong className="summary-kpi-value sale-report-kpi-accent">
-                {formatMoney(report.profit)}
-              </strong>
+              <strong className="summary-kpi-value">{formatMoney(report.profit)}</strong>
             </div>
             <div className="summary-kpi-card sale-report-kpi-card">
               <span className="summary-kpi-label">Số đơn</span>
@@ -371,7 +378,7 @@ export default function SaleReportPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {visibleRows.map((r) => (
                   <tr key={r.key}>
                     <td className="sale-report-td-date">{formatPeriodLabel(r.key, group)}</td>
                     <td className="sale-report-td-money">{formatMoney(r.revenue)}</td>
@@ -390,6 +397,7 @@ export default function SaleReportPage() {
               </tbody>
             </table>
           </div>
+          <Pagination page={activePage} totalPages={totalPages} onChange={setPage} />
         </>
       )}
     </section>

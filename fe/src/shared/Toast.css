@@ -1,0 +1,129 @@
+/* From Uiverse.io by kennyotsu - https://uiverse.io/kennyotsu/giant-sloth-18
+   MIT License, Copyright (c) kennyotsu (kotsu), kennyotsu (kotsu) */
+
+.toast-viewport {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(384px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+body:has(.backup-r2-dialog[open]) .toast-viewport:not(.toast-viewport-in-dialog) {
+  visibility: hidden;
+}
+
+.toast-card {
+  --toast-bg: #eff6ff;
+  --toast-border: #3b82f6;
+  --toast-heading: #1e40af;
+  --toast-copy: #1e3a8a;
+  --toast-icon: #2563eb;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+  padding: 0.85rem 0.9rem 1rem;
+  border: 1px solid var(--toast-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--toast-bg);
+  box-shadow: var(--shadow-elevated);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  pointer-events: auto;
+  animation: toast-card-in 200ms var(--ease) both;
+}
+
+.toast-card--timed {
+  animation: toast-card-in 200ms var(--ease) both,
+    toast-card-out 160ms ease-in calc(var(--toast-duration) - 160ms) forwards;
+}
+
+.toast-card--success {
+  --toast-bg: #f0fdf4;
+  --toast-border: #16a34a;
+  --toast-heading: #166534;
+  --toast-copy: #15803d;
+  --toast-icon: #4ade80;
+}
+
+.toast-card--error {
+  --toast-bg: #fef2f2;
+  --toast-border: #ef4444;
+  --toast-heading: #991b1b;
+  --toast-copy: #b91c1c;
+  --toast-icon: #dc2626;
+}
+
+.toast-card-icon {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--toast-icon);
+}
+
+.toast-card-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline-start: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.toast-card-title {
+  margin: 0;
+  color: var(--toast-heading);
+  font-weight: 700;
+}
+
+.toast-card-message {
+  margin: 0.25rem 0 0;
+  color: var(--toast-copy);
+  white-space: pre-line;
+}
+
+.toast-card button.toast-close {
+  flex: 0 0 1.5rem;
+  min-height: 1.5rem;
+  margin-inline-start: 0.45rem;
+  padding: 0;
+  background: transparent;
+  color: var(--toast-heading);
+}
+
+.toast-card button.toast-close:is(:hover, :focus-visible) {
+  background: var(--panel);
+  color: var(--toast-heading);
+}
+
+.toast-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--toast-border);
+  transform-origin: left;
+  animation: toast-countdown var(--toast-duration) linear forwards;
+}
+
+@keyframes toast-card-in {
+  from { opacity: 0; transform: translate(12px, -6px) scale(0.98); }
+  to { opacity: 1; transform: translate(0) scale(1); }
+}
+
+@keyframes toast-card-out {
+  to { opacity: 0; transform: translateX(10px); }
+}
+
+@keyframes toast-countdown {
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-card,
+  .toast-progress {
+    animation: none;
+  }
+}

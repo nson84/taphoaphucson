@@ -1,6 +1,6 @@
 use crate::{
     checkout::{self, Line, NamedCustomer},
-    debt_create::DebtType,
+    debt_create::{self, DebtType},
     preview_ipc::{shop_now, PreviewState},
     sale_cancel, sale_read,
     sale_read_ipc::SaleView,
@@ -45,6 +45,14 @@ struct InputLine {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AdditionalDebt {
+    amount: i64,
+    product_note: Option<String>,
+    occurred_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SaleInput {
     items: Vec<InputLine>,
     payment_method: String,
@@ -58,6 +66,8 @@ pub(crate) struct SaleInput {
     product_note: Option<String>,
     occurred_at: Option<String>,
     client_request_id: Option<String>,
+    #[serde(default)]
+    additional_debts: Vec<AdditionalDebt>,
 }
 
 fn parse_amount(value: &str) -> Result<i64, String> {
@@ -72,6 +82,14 @@ fn check_length(value: Option<&str>, limit: usize, label: &str) -> Result<(), St
         return Err(format!("{label} tối đa {limit} ký tự"));
     }
     Ok(())
+}
+
+fn parse_occurred_at(value: &str) -> Result<NaiveDateTime, String> {
+    value
+        .parse::<NaiveDateTime>()
+        .ok()
+        .filter(|date| (1000..=9999).contains(&date.year()))
+        .ok_or_else(|| "Ngày giờ không hợp lệ".to_owned())
 }
 
 fn code_for_time(tx: &Transaction<'_>, time: NaiveDateTime) -> Result<String, String> {
@@ -118,9 +136,9 @@ fn checkout_error(error: checkout::Error) -> String {
                 "Giảm giá không được lớn hơn tổng tiền hàng"
             }
             SettlementError::AmountOverflow => "Số tiền vượt giới hạn",
-            SettlementError::DebtBelowMinimum => "Khoản nợ không thể dưới 1.000 đ",
+            SettlementError::DebtBelowMinimum => "Khoản nợ không thể dưới 1,000 đ",
             SettlementError::InvalidDebtIncrement => "Số tiền nợ phải là bội số của 500 đ",
-            SettlementError::DebtAboveMaximum => "Số tiền nợ tối đa là 10.000.000 đ",
+            SettlementError::DebtAboveMaximum => "Số tiền nợ tối đa là 10,000,000 đ",
             SettlementError::CustomerRequired => "Bán nợ cần chọn / nhập khách hàng",
         },
     }
@@ -169,15 +187,7 @@ fn write(
     let occurred_at = input
         .occurred_at
         .as_deref()
-        .map(|value| -> Result<NaiveDateTime, String> {
-            let date = value
-                .parse::<NaiveDateTime>()
-                .map_err(|_| "Ngày giờ không hợp lệ".to_owned())?;
-            if !(1000..=9999).contains(&date.year()) {
-                return Err("Ngày giờ không hợp lệ".into());
-            }
-            Ok(date)
-        })
+        .map(parse_occurred_at)
         .transpose()?
         .unwrap_or(now);
     check_length(input.customer_name.as_deref(), 80, "Tên khách")?;
@@ -211,6 +221,11 @@ fn write(
         .collect::<Result<_, String>>()?;
 
     let request_id = input.client_request_id.as_deref().unwrap_or_default();
+    if !input.additional_debts.is_empty()
+        && (old_id.is_some() || input.payment_method != "DEBT" || request_id.trim().is_empty())
+    {
+        return Err("Chỉ thêm khoản nợ cùng hóa đơn ghi nợ mới".into());
+    }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| WRITE_ERROR.to_owned())?;
@@ -249,7 +264,29 @@ fn write(
             sale_replace::replace_in_transaction(&tx, old_id, request, customer)
                 .map_err(replace_error)?
         } else {
-            checkout::checkout_in_transaction(&tx, request, customer).map_err(checkout_error)?
+            let sale_id = checkout::checkout_in_transaction(&tx, request, customer)
+                .map_err(checkout_error)?;
+            for (index, debt) in input.additional_debts.iter().enumerate() {
+                let row_error = |message: &str| format!("Dòng {}: {message}", index + 2);
+                let occurred_at = parse_occurred_at(&debt.occurred_at)
+                    .map_err(|error| row_error(&error))?
+                    .format("%Y-%m-%dT%H:%M:%S")
+                    .to_string();
+                let amount = debt.amount.checked_mul(100)
+                    .ok_or_else(|| row_error("Số tiền nợ không hợp lệ"))?;
+                let customer_name = input.customer_name.as_deref().unwrap_or_default();
+                debt_create::create_in(&tx, debt_create::Request {
+                    debt_type,
+                    customer_name,
+                    parent_name: input.parent_name.as_deref(),
+                    picker_name: input.picker_name.as_deref().unwrap_or(customer_name),
+                    amount,
+                    product_note: debt.product_note.as_deref(),
+                    occurred_at: &occurred_at,
+                    recorded_at: &recorded_at,
+                }).map_err(|error| row_error(&crate::preview_ipc::debt_write_error(error, "Không thể tạo khoản nợ")))?;
+            }
+            sale_id
         }
     };
     let sale = sale_read::get_in_snapshot(&tx, id)
@@ -265,6 +302,14 @@ pub(crate) async fn preview_checkout(
     token: String,
     input: SaleInput,
 ) -> Result<SaleView, String> {
+    checkout(&state, token, input)
+}
+
+pub(crate) fn checkout(
+    state: &PreviewState,
+    token: String,
+    input: SaleInput,
+) -> Result<SaleView, String> {
     state.with_session(&token, |db| {
         write(db, None, input, shop_now().naive_local())
     })
@@ -273,6 +318,15 @@ pub(crate) async fn preview_checkout(
 #[tauri::command]
 pub(crate) async fn preview_replace_sale(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    input: SaleInput,
+) -> Result<SaleView, String> {
+    replace_sale(&state, token, id, input)
+}
+
+pub(crate) fn replace_sale(
+    state: &PreviewState,
     token: String,
     id: String,
     input: SaleInput,
@@ -324,6 +378,7 @@ mod tests {
             product_note: None,
             occurred_at: None,
             client_request_id: Some(key.into()),
+            additional_debts: Vec::new(),
         }
     }
 
@@ -355,6 +410,42 @@ mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    #[test]
+    fn checkout_saves_extra_daily_debts_atomically_and_only_once() {
+        let mut db = fixture();
+        let make_sale = |amount| {
+            let mut sale = input("with-extra-debt");
+            sale.picker_name = Some("Người lấy thử".into());
+            sale.occurred_at = Some("2025-12-14T10:00:00".into());
+            sale.additional_debts.push(AdditionalDebt {
+                amount,
+                product_note: Some("Hàng cũ".into()),
+                occurred_at: "2025-12-13T00:00:00".into(),
+            });
+            sale
+        };
+        let counts = |db: &Connection| -> (i64, i64, i64) {
+            db.query_row(
+                "SELECT (SELECT count(*) FROM sales), (SELECT count(*) FROM debts),
+                        stock_qty FROM products WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            ).unwrap()
+        };
+        assert!(write(&mut db, None, make_sale(750), now()).is_err());
+        assert_eq!(counts(&db), (0, 0, 6));
+        write(&mut db, None, make_sale(2500), now()).unwrap();
+        write(&mut db, None, make_sale(2500), now()).unwrap();
+        assert_eq!(counts(&db), (1, 2, 5));
+        let extra: (String, i64, String, String) = db.query_row(
+            "SELECT occurred_at, amount, product_note, picker_name FROM debts
+             WHERE sale_id IS NULL AND customer_id = (SELECT customer_id FROM sales WHERE id = 1)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(extra, ("2025-12-13T00:00:00".into(), 250_000, "Hàng cũ".into(), "Người lấy thử".into()));
     }
 
     #[test]

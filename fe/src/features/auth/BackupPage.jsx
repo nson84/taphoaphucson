@@ -1,8 +1,8 @@
 import { useToast } from '../../shared/ToastContext'
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../../shared/api'
-import { tauriInvoke } from '../../shared/tauriApi'
+import { api, appInvoke, webPreview } from '../../shared/api'
 import R2BackupSettings from './R2BackupSettings'
+import InlineError from '../../shared/InlineError'
 
 const r2StatusLabels = {
   verified: 'Đã xác minh trên R2',
@@ -13,7 +13,7 @@ const r2StatusLabels = {
 
 export default function BackupPage() {
   const toast = useToast()
-  const isTauri = Boolean(tauriInvoke())
+  const canBackUp = Boolean(appInvoke())
   const [backupDownloading, setBackupDownloading] = useState(false)
   const [backupError, setBackupError] = useState('')
   const [backupSuccess, setBackupSuccess] = useState('')
@@ -32,11 +32,11 @@ export default function BackupPage() {
   }, [recoveryCode])
 
   useEffect(() => {
-    if (isTauri) {
+    if (canBackUp) {
       api('/api/settings/backup/folder').then(setBackupFolder).catch((err) => setBackupError(err.message))
       api('/api/settings/backup/files').then(setBackupFiles).catch((err) => setBackupError(err.message))
     }
-  }, [isTauri])
+  }, [canBackUp])
 
   async function onStageRestore() {
     const code = restoreCodeInput.current?.value.trim()
@@ -94,14 +94,14 @@ export default function BackupPage() {
           <ul className="backup-schedule">
             <li><strong>Sau 30 giây</strong><span>Kể từ khi mở ứng dụng</span></li>
             <li><strong>Mỗi 4 giờ</strong><span>Trong khi ứng dụng đang chạy</span></li>
-            <li><strong>Khi thoát</strong><span>Khi đóng ứng dụng hoặc Windows kết thúc phiên</span></li>
+            <li><strong>Khi thoát</strong><span>{webPreview ? 'Khi tiến trình dữ liệu web dừng bình thường' : 'Khi đóng ứng dụng hoặc Windows kết thúc phiên'}</span></li>
           </ul>
         </div>
       </div>
       <div className="form-card">
         <R2BackupSettings />
       </div>
-      {isTauri && (
+      {canBackUp && (
         <div className="form-card">
           <div className="form-section">
             <h2 className="form-section-title">Bản sao lưu trên máy</h2>
@@ -114,7 +114,7 @@ export default function BackupPage() {
               />
             </label>
             <div className="form-actions">
-              {isTauri && (
+              {canBackUp && (
                 <button
                   type="button"
                   disabled={backupDownloading}
@@ -124,7 +124,7 @@ export default function BackupPage() {
                 </button>
               )}
             </div>
-            {isTauri && (
+            {canBackUp && (
               <details>
                 <summary>Lịch sử sao lưu ({backupFiles.length})</summary>
                 {backupFiles.length === 0 ? <p className="muted">Chưa có bản sao lưu.</p> : (
@@ -139,7 +139,7 @@ export default function BackupPage() {
           </div>
         </div>
       )}
-      {isTauri && (
+      {canBackUp && (
         <div className="form-card">
           <div className="form-section">
             <h2 className="form-section-title">Phục hồi dữ liệu</h2>
@@ -175,9 +175,9 @@ export default function BackupPage() {
           </div>
         </div>
       )}
-      {backupError && <p className="error" role="alert">{backupError}</p>}
+      {backupError && <InlineError className="error" role="alert">{backupError}</InlineError>}
       {backupSuccess && <p className="success" role="status">{backupSuccess}</p>}
-      {isTauri && backupFiles.length > 0 && (
+      {canBackUp && backupFiles.length > 0 && (
         <form className="form-card" onSubmit={onRevealRecoveryCode}>
           <div className="form-section">
             <h2 className="form-section-title">Mã khôi phục</h2>

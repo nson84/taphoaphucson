@@ -6,6 +6,7 @@ import { formatMoney, parseMoneyInput } from '../../shared/format'
 import { isSellPriceValid, sellPriceError, snapSellPrice } from '../../shared/priceStep'
 import ProductThumb from '../../shared/ProductThumb'
 import MoneyInput from '../../shared/MoneyInput'
+import InlineError from '../../shared/InlineError'
 
 /**
  * Chọn hàng không có mã vạch từ danh mục.
@@ -150,9 +151,9 @@ export default function NoBarcodePickerDialog({
             <div className="nobarcode-picker-list">
               {loading && <p className="muted nobarcode-picker-state">Đang tải…</p>}
               {error && (
-                <p className="error nobarcode-picker-state" role="alert">
+                <InlineError className="error nobarcode-picker-state" role="alert">
                   {error}
-                </p>
+                </InlineError>
               )}
               {emptyCatalog && (
                 <p className="muted nobarcode-picker-state">
@@ -292,9 +293,9 @@ export default function NoBarcodePickerDialog({
               </label>
             </div>
             {confirmError && (
-              <p className="error" role="alert">
+              <InlineError className="error" role="alert">
                 {confirmError}
-              </p>
+              </InlineError>
             )}
             <div className="actions">
               <button type="button" className="btn-cancel" onClick={() => setSelected(null)}>

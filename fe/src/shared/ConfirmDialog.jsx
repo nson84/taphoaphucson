@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useToast } from './ToastContext'
+import InlineError from './InlineError'
 
 export default function ConfirmDialog({
   open,
@@ -16,6 +18,7 @@ export default function ConfirmDialog({
   onConfirm,
   onClose,
 }) {
+  const toast = useToast()
   const [pin, setPin] = useState('')
   const [localError, setLocalError] = useState('')
 
@@ -37,7 +40,9 @@ export default function ConfirmDialog({
     try {
       await onConfirm(requirePin ? pin.trim() : undefined)
     } catch (e) {
-      setLocalError(e.message || 'Thao tác thất bại')
+      const message = e.message || 'Thao tác thất bại'
+      setLocalError(message)
+      toast.error(message)
     }
   }
 
@@ -61,7 +66,9 @@ export default function ConfirmDialog({
           <label>
             Mã PIN
             <input
+              name="confirmation-pin"
               type="password"
+              autoComplete="new-password"
               inputMode="numeric"
               autoFocus
               value={pin}
@@ -73,7 +80,7 @@ export default function ConfirmDialog({
             />
           </label>
         )}
-        {localError && <p className="error">{localError}</p>}
+        {localError && <InlineError clear={setLocalError} className="error">{localError}</InlineError>}
         <div className="actions">
           <button type="button" className="btn-cancel" onClick={onClose} disabled={busy}>
             {cancelLabel}

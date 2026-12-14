@@ -31,6 +31,15 @@ pub(crate) async fn preview_export_recovery_code(
     token: String,
     pin: String,
 ) -> Result<String, String> {
+    export_recovery_code(&state, &paths, token, pin)
+}
+
+pub(crate) fn export_recovery_code(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+    pin: String,
+) -> Result<String, String> {
     let pin = zeroize::Zeroizing::new(pin);
     let store = state.with_verified_pin(&token, &pin, |db| store_id(db, false))?;
     let code = backup_key::export_code(&paths.root.join("backup-key.dpapi"), store)
@@ -97,6 +106,17 @@ impl BackupPaths {
                 let _ = writeln!(log, "{} {error}", crate::preview_ipc::shop_now());
             }
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn finish_web_session(&self) {
+        let result = self.final_local_backup(true).and_then(|backup| {
+            if let Some(backup) = backup {
+                self.sync_cloud(Some(&backup.filename))?;
+            }
+            Ok(())
+        });
+        self.log_error(result);
     }
 
     fn scheduled_backup(&self) -> Result<bool, String> {
@@ -280,6 +300,14 @@ pub(crate) fn preview_r2_configured(
     paths: State<'_, BackupPaths>,
     token: String,
 ) -> Result<serde_json::Value, String> {
+    r2_configured(&state, &paths, token)
+}
+
+pub(crate) fn r2_configured(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+) -> Result<serde_json::Value, String> {
     state.with_session(&token, |_| Ok(()))?;
     Ok(backup_r2::Config::load(&paths.root)?.map_or_else(
         || serde_json::json!({"configured": false}),
@@ -293,8 +321,16 @@ pub(crate) async fn preview_test_r2(
     paths: State<'_, BackupPaths>,
     token: String,
 ) -> Result<(), String> {
+    test_r2(&state, &paths, token).await
+}
+
+pub(crate) async fn test_r2(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+) -> Result<(), String> {
     state.with_session(&token, |_| Ok(()))?;
-    let paths = paths.inner().clone();
+    let paths = paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = paths
             .cloud_operation
@@ -315,8 +351,17 @@ pub(crate) async fn preview_save_r2(
     token: String,
     credentials: backup_r2::Credentials,
 ) -> Result<(), String> {
+    save_r2(&state, &paths, token, credentials).await
+}
+
+pub(crate) async fn save_r2(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+    credentials: backup_r2::Credentials,
+) -> Result<(), String> {
     state.with_session(&token, |_| Ok(()))?;
-    let paths = paths.inner().clone();
+    let paths = paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = paths
             .cloud_operation
@@ -389,6 +434,13 @@ pub(crate) fn preview_first_restore_folder(
     state: State<'_, PreviewState>,
     paths: State<'_, BackupPaths>,
 ) -> Result<String, String> {
+    first_restore_folder(&state, &paths)
+}
+
+pub(crate) fn first_restore_folder(
+    state: &PreviewState,
+    paths: &BackupPaths,
+) -> Result<String, String> {
     state.require_empty_profile()?;
     let folder = paths.folder();
     fs::create_dir_all(&folder).map_err(|_| "Không thể tạo thư mục sao lưu".to_string())?;
@@ -403,10 +455,20 @@ pub(crate) async fn preview_first_restore(
     recovery_code: String,
     r2_credentials: Option<backup_r2::Credentials>,
 ) -> Result<String, String> {
+    first_restore(&state, &paths, filename, recovery_code, r2_credentials).await
+}
+
+pub(crate) async fn first_restore(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    filename: String,
+    recovery_code: String,
+    r2_credentials: Option<backup_r2::Credentials>,
+) -> Result<String, String> {
     let recovery_code = zeroize::Zeroizing::new(recovery_code);
     state.require_empty_profile()?;
     let (store, key) = backup_key::decode_code(recovery_code).map_err(|error| error.to_string())?;
-    let paths = paths.inner().clone();
+    let paths = paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let profile = if let Some(credentials) = r2_credentials {
             stage_cloud_restore(
@@ -433,6 +495,14 @@ pub(crate) async fn preview_activate_first_restore(
     paths: State<'_, BackupPaths>,
     id: String,
 ) -> Result<(), String> {
+    activate_first_restore(&state, &paths, id)
+}
+
+pub(crate) fn activate_first_restore(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    id: String,
+) -> Result<(), String> {
     let _guard = paths
         .operation
         .try_lock()
@@ -454,6 +524,14 @@ pub(crate) struct BackupListEntry {
 pub(crate) fn preview_list_backups(
     state: State<'_, PreviewState>,
     paths: State<'_, BackupPaths>,
+    token: String,
+) -> Result<Vec<BackupListEntry>, String> {
+    list_backups(&state, &paths, token)
+}
+
+pub(crate) fn list_backups(
+    state: &PreviewState,
+    paths: &BackupPaths,
     token: String,
 ) -> Result<Vec<BackupListEntry>, String> {
     state.with_session(&token, |db| {
@@ -511,6 +589,17 @@ pub(crate) async fn preview_stage_restore(
     recovery_code: Option<String>,
     from_r2: Option<bool>,
 ) -> Result<String, String> {
+    stage_restore_for_session(&state, &paths, token, filename, recovery_code, from_r2).await
+}
+
+pub(crate) async fn stage_restore_for_session(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+    filename: String,
+    recovery_code: Option<String>,
+    from_r2: Option<bool>,
+) -> Result<String, String> {
     let recovery_code = recovery_code.map(zeroize::Zeroizing::new);
     let credentials = state.with_session(&token, |db| match recovery_code {
         Some(code) => backup_key::decode_code(code).map_err(|error| error.to_string()),
@@ -521,7 +610,7 @@ pub(crate) async fn preview_stage_restore(
             Ok((store, key))
         }
     })?;
-    let paths = paths.inner().clone();
+    let paths = paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if from_r2.unwrap_or(false) {
             stage_cloud_restore(&paths, &filename, credentials.0, &credentials.1, None)
@@ -624,7 +713,7 @@ fn restore_archive(
         store,
         key.as_bytes(),
         MAX_BUNDLE,
-        MIGRATIONS.len() as i64,
+        3..=MIGRATIONS.len() as i64,
     )
     .map_err(|error| error.to_string())?;
     Ok(profile.to_string_lossy().into_owned())
@@ -634,6 +723,14 @@ fn restore_archive(
 pub(crate) fn preview_backup_folder(
     state: State<'_, PreviewState>,
     paths: State<'_, BackupPaths>,
+    token: String,
+) -> Result<String, String> {
+    backup_folder(&state, &paths, token)
+}
+
+pub(crate) fn backup_folder(
+    state: &PreviewState,
+    paths: &BackupPaths,
     token: String,
 ) -> Result<String, String> {
     state.with_session(&token, |_| {
@@ -647,8 +744,16 @@ pub(crate) async fn preview_make_backup(
     paths: State<'_, BackupPaths>,
     token: String,
 ) -> Result<BackupOutput, String> {
+    make_backup_for_session(&state, &paths, token).await
+}
+
+pub(crate) async fn make_backup_for_session(
+    state: &PreviewState,
+    paths: &BackupPaths,
+    token: String,
+) -> Result<BackupOutput, String> {
     state.with_session(&token, |_| Ok(()))?;
-    let paths = paths.inner().clone();
+    let paths = paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut output = make_backup(&paths)?;
         output.cloud_error = paths.sync_cloud(Some(&output.filename)).err();

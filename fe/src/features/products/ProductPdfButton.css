@@ -1,0 +1,57 @@
+/*
+ * From Uiverse.io by Yaya12085 - https://uiverse.io/Yaya12085/old-lionfish-77
+ * MIT License, Copyright (c) Custyyyy, TCdesign-dev (Custyyyy), Yaya12085 (Yaya Mohamed)
+ */
+
+button.product-pdf-button,
+button.product-pdf-button:is(:hover, :focus-visible):not(:disabled) {
+  background: #0ba360;
+  background: linear-gradient(to right, #0ba360, #3cba92);
+}
+
+button.product-pdf-button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  border-radius: 7px;
+  border: none;
+  color: white;
+  font-family: inherit;
+  font-weight: 400;
+  text-align: center;
+  font-size: 13px;
+  box-shadow: 0 14px 56px -11px #0ba360;
+  width: 11em;
+  padding: 0.7em;
+  transition: all 0.4s;
+}
+
+.product-pdf-button svg {
+  flex-shrink: 0;
+}
+
+.product-pdf-button span {
+  display: inline-block;
+  position: relative;
+  white-space: nowrap;
+  transition: 0.4s;
+}
+
+.product-pdf-button span::after {
+  content: 'tất cả';
+  position: absolute;
+  opacity: 0;
+  top: 0;
+  right: -20px;
+  transition: 0.7s;
+}
+
+.product-pdf-button:is(:hover, :focus-visible):not(:disabled) span {
+  padding-right: 3.8em;
+}
+
+.product-pdf-button:is(:hover, :focus-visible):not(:disabled) span::after {
+  opacity: 1;
+  right: 0;
+}

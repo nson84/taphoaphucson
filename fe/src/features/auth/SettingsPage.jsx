@@ -1,14 +1,18 @@
-import { Archive, KeyRound, LockKeyhole, Package } from 'lucide-react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Archive, ImageIcon, KeyRound, LockKeyhole, Package, QrCode, Store } from 'lucide-react'
+import { Link, NavLink, Outlet, useOutletContext } from 'react-router-dom'
 
 const sections = [
+  { path: 'shop-name', label: 'Tên cửa hàng', icon: Store },
+  { path: 'login-background', label: 'Ảnh nền đăng nhập', icon: ImageIcon },
   { path: 'password', label: 'Đổi mật khẩu', icon: LockKeyhole },
   { path: 'inventory', label: 'Cấu hình tồn kho', icon: Package },
+  { path: 'bank-qr', label: 'QR chuyển khoản', icon: QrCode },
   { path: 'pin', label: 'Mã PIN', icon: KeyRound },
   { path: 'backup', label: 'Sao lưu và phục hồi', icon: Archive },
 ]
 
 export default function SettingsPage() {
+  const shopNameContext = useOutletContext()
   return (
     <section className="form-page settings-layout" aria-labelledby="settings-title">
       <Link className="form-back form-back--compact settings-home-link" to="/">← Danh sách nợ</Link>
@@ -26,7 +30,7 @@ export default function SettingsPage() {
         </div>
       </aside>
       <div className="settings-content">
-        <Outlet />
+        <Outlet context={shopNameContext} />
       </div>
     </section>
   )

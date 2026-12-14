@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:web": "vite --mode pos-preview",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview"
@@ -12,6 +13,7 @@
   "dependencies": {
     "date-fns": "^4.4.0",
     "lucide-react": "^1.61.0",
+    "pdfmake": "^0.3.16",
     "react": "^19.3.1",
     "react-datepicker": "^9.1.0",
     "react-dom": "^19.3.1",

@@ -49,6 +49,15 @@ pub(crate) async fn preview_sale_report(
     from: String,
     to: String,
 ) -> Result<SaleReportView, String> {
+    sale_report(&state, token, from, to)
+}
+
+pub(crate) fn sale_report(
+    state: &PreviewState,
+    token: String,
+    from: String,
+    to: String,
+) -> Result<SaleReportView, String> {
     state.with_session(&token, |db| report(db, &from, &to))
 }
 

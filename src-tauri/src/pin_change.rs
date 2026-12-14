@@ -10,6 +10,8 @@ const SPRING_BCRYPT_COST: u32 = 10;
 pub(crate) enum Error {
     InvalidCurrentPin,
     InvalidNewPin,
+    NotConfigured,
+    AlreadyConfigured,
     MissingUser,
     Attempt(AttemptError),
     Database(rusqlite::Error),
@@ -25,6 +27,28 @@ impl From<rusqlite::Error> for Error {
 #[derive(Default)]
 pub(crate) struct PinService {
     attempts: AttemptLimiter,
+}
+
+fn valid_new_pin(pin: &str) -> bool {
+    (4..=8).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn hash_pin(pin: &str) -> Result<String, Error> {
+    Ok(bcrypt::hash_with_result(pin, SPRING_BCRYPT_COST)
+        .map_err(Error::Hash)?
+        .format_for_version(bcrypt::Version::TwoA))
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn initialize(db: &Connection, user_id: i64, pin: &str) -> Result<(), Error> {
+    if !valid_new_pin(pin) {
+        return Err(Error::InvalidNewPin);
+    }
+    let changed = db.execute(
+        "UPDATE users SET pin_hash = ?1 WHERE id = ?2 AND coalesce(pin_hash, '') = ''",
+        params![hash_pin(pin)?, user_id],
+    )?;
+    if changed == 1 { Ok(()) } else { Err(Error::AlreadyConfigured) }
 }
 
 impl PinService {
@@ -46,10 +70,10 @@ impl PinService {
             )
             .optional()?
             .ok_or(Error::MissingUser)?;
+        let hash = hash.filter(|hash| !hash.is_empty()).ok_or(Error::NotConfigured)?;
         self.attempts
             .verify(&format!("pin:{}", user.username), now, || {
-                hash.as_ref()
-                    .is_some_and(|hash| bcrypt::verify(pin, hash).unwrap_or(false))
+                bcrypt::verify(pin, &hash).unwrap_or(false)
             })
             .map_err(Error::Attempt)
     }
@@ -65,16 +89,14 @@ impl PinService {
         if current_pin.trim().is_empty() {
             return Err(Error::InvalidCurrentPin);
         }
-        if !(4..=8).contains(&new_pin.len()) || !new_pin.bytes().all(|b| b.is_ascii_digit()) {
+        if !valid_new_pin(new_pin) {
             return Err(Error::InvalidNewPin);
         }
         // Keep verification and update under one write reservation so two concurrent
         // changes cannot both succeed using the same old PIN.
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         self.verify(&tx, user, current_pin, now)?;
-        let hash = bcrypt::hash_with_result(new_pin, SPRING_BCRYPT_COST)
-            .map_err(Error::Hash)?
-            .format_for_version(bcrypt::Version::TwoA);
+        let hash = hash_pin(new_pin)?;
         let changed = tx.execute(
             "UPDATE users SET pin_hash = ?1 WHERE id = ?2 AND username = ?3",
             params![hash, user.id, user.username],

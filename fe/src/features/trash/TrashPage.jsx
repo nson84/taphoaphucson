@@ -11,6 +11,7 @@ import { formatCustomerDisplayName } from '../../shared/customerName'
 import { formatParentRefLabel } from '../../shared/parentRef'
 import { formatMoney } from '../../shared/format'
 import Pagination from '../../shared/Pagination'
+import InlineError from '../../shared/InlineError'
 
 export default function TrashPage() {
   const navigate = useNavigate()
@@ -155,9 +156,9 @@ export default function TrashPage() {
             <Search size={16} strokeWidth={2.25} aria-hidden />
             Tìm kiếm
           </button>
-          <button type="button" className="btn-cancel" onClick={clearSearch}>
+          <button type="button" className="outline" onClick={clearSearch}>
             <X size={16} strokeWidth={2.25} aria-hidden />
-            Xóa
+            Xóa tìm kiếm
           </button>
           <button
             type="button"
@@ -173,7 +174,7 @@ export default function TrashPage() {
         </div>
       </form>
 
-      {error && <p className="error">{error}</p>}
+      {error && <InlineError className="error">{error}</InlineError>}
       <div className="table-wrap">
         <table>
           <thead>

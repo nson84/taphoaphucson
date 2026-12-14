@@ -9,27 +9,29 @@ import ConfirmDialog from '../../shared/ConfirmDialog'
 import { formatCustomerDisplayName } from '../../shared/customerName'
 import { useToast } from '../../shared/ToastContext'
 import MoneyInput from '../../shared/MoneyInput'
+import DebtEntryRows, {
+  debtEntryPayload, entryAmount, hasDebtEntryContent, invoiceDebtEntry, newDebtEntry, restoreDebtEntry, validateDebtEntries,
+} from './DebtEntryRows'
 import { formatMoney, nowVietnamLocalInput, toApiDateTime } from '../../shared/format'
 import { validateDebtAmount } from '../../shared/moneyValidation'
 import {
   acceptValidDateChange,
   datePickerViProps,
-  formatOccurredDisplay,
   parseDateTimeLocal,
   parseStrictDisplayDate,
-  toDateTimeLocal,
+  toYmd,
 } from '../../shared/viDatePicker'
 import {
   clearDebtFormDraft,
   clearPosPendingDebt,
   isCartChangedSinceDraft,
   readDebtFormDraft,
+  removePosDebtLine,
   saveDebtFormDraft,
   savePosPendingDebt,
 } from '../pos/posDebtDraft'
 import {
   COMPANY_REF_TYPES,
-  PARENT_REF_TYPES,
   encodeParentRef,
   isCompanyRefType,
   parseParentRef,
@@ -38,6 +40,13 @@ import {
   parentRefPlaceholder,
   stripParentRefNameInput,
 } from '../../shared/parentRef'
+import InlineError from '../../shared/InlineError'
+
+const PERSONAL_RELATION_OPTIONS = [
+  { value: '', label: 'Không chọn' },
+  { value: 'PARENT', label: 'Bố Mẹ' },
+  { value: 'GRANDPARENT', label: 'Ông Bà' },
+]
 
 const empty = {
   debtType: '',
@@ -45,27 +54,26 @@ const empty = {
   parentRefType: '',
   parentName: '',
   pickerName: '',
+  pickerNameEdited: false,
   amount: '',
   productNote: '',
   occurredAt: nowVietnamLocalInput(),
 }
 
-function validateForm(form) {
+function validateForm(form, singleDebt) {
   const errors = {}
   const isCompany = form.debtType === 'COMPANY'
   const name = form.customerName.trim()
   const pickerName = form.pickerName.trim()
-  const productNote = form.productNote.trim()
-  const occurredDate = parseDateTimeLocal(form.occurredAt)
 
   if (!form.debtType) {
     errors.debtType = 'Chọn loại nợ'
   }
 
   if (!name) {
-    errors.customerName = isCompany ? 'Tên công ty không được trống' : 'Tên khách hàng không được trống'
+    errors.customerName = isCompany ? 'Tên xưởng không được trống' : 'Tên khách hàng không được trống'
   } else if (name.length > 80) {
-    errors.customerName = isCompany ? 'Tên công ty tối đa 80 ký tự' : 'Tên khách hàng tối đa 80 ký tự'
+    errors.customerName = isCompany ? 'Tên xưởng tối đa 80 ký tự' : 'Tên khách hàng tối đa 80 ký tự'
   }
 
   const parentName = form.parentName.trim()
@@ -73,7 +81,7 @@ function validateForm(form) {
     form.parentRefType || (isCompany ? 'COMPANY_OWNER' : ''),
   )
   if (isCompany && !isCompanyRefType(form.parentRefType)) {
-    errors.parentName = 'Chọn chủ công ty hoặc nhân viên công ty'
+    errors.parentName = 'Chọn chủ xưởng hoặc nhân viên xưởng'
   } else if (parentName.length > parentMax) {
     errors.parentName = form.parentRefType
       ? `Tên ${parentRefMeta(form.parentRefType).short} tối đa ${parentMax} ký tự`
@@ -88,17 +96,11 @@ function validateForm(form) {
     errors.pickerName = 'Tên người lấy tối đa 80 ký tự'
   }
 
-  if (!form.occurredAt || !occurredDate) {
-    errors.occurredAt = 'Ngày giờ không hợp lệ — vui lòng chọn ngày tháng năm đúng'
-  }
-
-  const money = validateDebtAmount(form.amount)
-  if (!money.ok) {
-    errors.amount = money.message
-  }
-
-  if (productNote.length > 2000) {
-    errors.productNote = 'Ghi chú sản phẩm tối đa 2000 ký tự'
+  if (singleDebt) {
+    if (!parseDateTimeLocal(form.occurredAt)) errors.occurredAt = 'Ngày lấy không hợp lệ'
+    const money = validateDebtAmount(form.amount)
+    if (!money.ok) errors.amount = money.message
+    if (form.productNote.trim().length > 2000) errors.productNote = 'Ghi chú sản phẩm tối đa 2000 ký tự'
   }
 
   return errors
@@ -108,6 +110,9 @@ function mapApiErrorToFields(message) {
   const msg = message || 'Có lỗi xảy ra'
   const lower = msg.toLowerCase()
   if (lower.includes('loại nợ')) return { debtType: msg }
+  if (lower.startsWith('tên xưởng') || lower.includes('tên khách / xưởng')) {
+    return { customerName: msg }
+  }
   if (
     lower.includes('bố/mẹ') ||
     lower.includes('bố mẹ') ||
@@ -199,6 +204,7 @@ export default function DebtFormPage() {
   const toast = useToast()
   /** Chỉ luồng bán hàng → GHI NỢ (có state fromPos). Ghi nợ từ menu Tổng hợp không dùng. */
   const isPosDebtFlow = Boolean(location.state?.fromPos && location.state?.invoiceKey)
+  const isBatchEntry = !isEdit
   const posDraft = isPosDebtFlow ? location.state : null
   const invoiceLeaveLabel = posDraft?.invoiceTitle || 'hóa đơn này'
 
@@ -208,17 +214,20 @@ export default function DebtFormPage() {
   }, [isPosDebtFlow])
 
   const [form, setForm] = useState(empty)
+  const [debtEntries, setDebtEntries] = useState(() => [newDebtEntry()])
+  const [entryErrors, setEntryErrors] = useState({})
   /** Sửa nợ: ảnh chụp form lúc tải xong, để biết đang sửa dở (null = chưa tải xong). */
   const [editBaseline, setEditBaseline] = useState(null)
-  const [posCartChanged, setPosCartChanged] = useState(false)
+  const notifiedCartChangeKey = useRef(null)
   const [paid, setPaid] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [loading, setLoading] = useState(false)
   /** Khóa chống trùng hóa đơn khi bấm lưu lại sau lỗi mạng */
   const [saleRequestIds] = useState(createRequestIdHolder)
+  const [debtRequestIds] = useState(createRequestIdHolder)
   const [confirmReactivate, setConfirmReactivate] = useState(false)
   const [confirmLeave, setConfirmLeave] = useState(false)
-  /** 'blocker' | 'backPos' | 'cancelHome' */
+  /** 'blocker' | 'backPos' */
   const [leaveMode, setLeaveMode] = useState(null)
   const occurredRawRef = useRef('')
   const occurredFocusDisplayRef = useRef('')
@@ -235,13 +244,19 @@ export default function DebtFormPage() {
 
   const isCompany = form.debtType === 'COMPANY'
   const typeChosen = Boolean(form.debtType)
+  const totalDebtAmount = debtEntries.reduce((sum, row) => sum + entryAmount(row), 0)
+  const hasLegacyRelation = Boolean(form.parentRefType) && !isCompany &&
+    !PERSONAL_RELATION_OPTIONS.some(({ value }) => value === form.parentRefType)
+  const hasDebtEntries = isBatchEntry && (
+    debtEntries.length > 1 || debtEntries.some(hasDebtEntryContent)
+  )
 
   /** Tạo nợ thường: đã nhập gì đó. Sửa nợ: khác dữ liệu đã tải. (Luồng từ POS luôn được bảo vệ.) */
   const formDirty = isEdit
     ? editBaseline !== null && debtFormSnapshot(form) !== editBaseline
     : [form.customerName, form.parentName, form.pickerName, form.amount, form.productNote].some(
         (v) => String(v ?? '').trim() !== '',
-      )
+      ) || hasDebtEntries
 
   const shouldBlockLeave = !paid && (isPosDebtFlow || formDirty)
 
@@ -271,7 +286,7 @@ export default function DebtFormPage() {
 
   function persistPosDebtDraft() {
     if (!posDraft?.invoiceKey) return
-    saveDebtFormDraft(posDraft.invoiceKey, formRef.current, posDraft.items)
+    saveDebtFormDraft(posDraft.invoiceKey, formRef.current, posDraft.items, debtEntries)
     savePosPendingDebt({
       invoiceKey: posDraft.invoiceKey,
       invoiceTitle: posDraft.invoiceTitle,
@@ -306,15 +321,6 @@ export default function DebtFormPage() {
           resumeDebtForInvoice: posDraft?.invoiceKey,
         },
       })
-      return
-    }
-    if (mode === 'cancelHome') {
-      toast.notify(
-        'Đã thoát form ghi nợ. Vào Bán hàng → GHI NỢ để tiếp tục cùng hóa đơn.',
-        'info',
-      )
-      navigate('/')
-      return
     }
   }
 
@@ -323,9 +329,30 @@ export default function DebtFormPage() {
     openLeaveConfirm('backPos')
   }
 
+  function removeInvoiceLine(source) {
+    const { invoiceKey } = posDraft
+    try {
+      const nextDraft = removePosDebtLine(posDraft, source)
+      if (nextDraft.items.length === 0) {
+        clearDebtFormDraft(invoiceKey)
+        clearPosPendingDebt()
+        bypassLeaveBlockRef.current = true
+        navigate('/pos', { replace: true, state: { resumeInvoiceKey: invoiceKey } })
+        return
+      }
+
+      const [invoiceRow, ...otherRows] = debtEntries
+      const nextInvoiceRow = invoiceDebtEntry(invoiceRow, invoiceRow.date, nextDraft, false)
+      saveDebtFormDraft(invoiceKey, formRef.current, nextDraft.items, [nextInvoiceRow, ...otherRows])
+      navigate('/debts/new', { replace: true, state: nextDraft })
+    } catch (error) {
+      toast.error(error.message || 'Không thể xóa dòng khỏi hóa đơn.')
+    }
+  }
+
   function cancelDebtForm() {
-    if (isPosDebtFlow && posDraft?.invoiceKey) {
-      openLeaveConfirm('cancelHome')
+    if (isPosDebtFlow) {
+      backToPosInvoice()
       return
     }
     navigate(-1)
@@ -340,14 +367,35 @@ export default function DebtFormPage() {
           posDraft.amount != null ? String(Math.round(Number(posDraft.amount))) : base.amount
         const noteFromPos =
           posDraft.productNote != null ? String(posDraft.productNote) : base.productNote
+        const [savedInvoiceRow, ...savedOtherRows] = saved?.debtEntries || []
+        const cartChanged = isCartChangedSinceDraft(posDraft.invoiceKey, posDraft.items)
+        if (cartChanged && notifiedCartChangeKey.current !== location.key) {
+          notifiedCartChangeKey.current = location.key
+          toast.notify(
+            'Giỏ hàng đã thay đổi. Số tiền và ghi chú hàng đã được cập nhật theo hóa đơn trên quầy. Vui lòng kiểm tra lại trước khi lưu.',
+            'info',
+            6500,
+          )
+        }
+        const oldDate = (saved?.occurredAt || base.occurredAt).slice(0, 10).split('-').reverse().join('/')
+        setDebtEntries([
+          invoiceDebtEntry(savedInvoiceRow, oldDate, posDraft, cartChanged),
+          ...savedOtherRows.map(restoreDebtEntry),
+        ])
+        setEntryErrors({})
         if (saved?.debtType) {
+          const customerName = saved.customerName || ''
+          const pickerNameEdited = saved.pickerNameEdited ?? Boolean(saved.pickerName)
           setForm({
             ...base,
             debtType: saved.debtType,
-            customerName: saved.customerName || '',
+            customerName,
             parentRefType: saved.parentRefType || '',
             parentName: saved.parentName || '',
-            pickerName: saved.pickerName || '',
+            pickerName: saved.debtType === 'PERSONAL' && !pickerNameEdited
+              ? customerName
+              : saved.pickerName || '',
+            pickerNameEdited,
             occurredAt: saved.occurredAt || base.occurredAt,
             amount: amountFromPos,
             productNote: noteFromPos,
@@ -360,6 +408,8 @@ export default function DebtFormPage() {
           })
         }
       } else {
+        setDebtEntries([newDebtEntry()])
+        setEntryErrors({})
         const pre = location.state?.prefillCustomer
         if (pre?.name) {
           const company = Boolean(pre.company)
@@ -374,7 +424,7 @@ export default function DebtFormPage() {
                 ? ref.type
                 : 'COMPANY_OWNER'
               : ref.type || '',
-            pickerName: '',
+            pickerName: company ? '' : pre.name,
           })
         } else {
           setForm(base)
@@ -394,7 +444,7 @@ export default function DebtFormPage() {
           ...(() => {
             const company = (d.debtType || '') === 'COMPANY'
             const ref = parseParentRef(d.parentName || '')
-            // Công ty: bắt buộc map đúng Chủ / Nhân viên từ parentName đã lưu
+            // Xưởng: bắt buộc map đúng Chủ / Nhân viên từ parentName đã lưu
             if (company) {
               const type = isCompanyRefType(ref.type) ? ref.type : 'COMPANY_OWNER'
               return {
@@ -416,27 +466,19 @@ export default function DebtFormPage() {
         setShowSuggest(false)
       })
       .catch((e) => setFieldErrors({ form: e.message }))
-  }, [id, isEdit, isPosDebtFlow, posDraft?.invoiceKey, posDraft?.amount, posDraft?.productNote])
-
-  useEffect(() => {
-    if (!isPosDebtFlow || !posDraft?.invoiceKey) {
-      setPosCartChanged(false)
-      return
-    }
-    setPosCartChanged(isCartChangedSinceDraft(posDraft.invoiceKey, posDraft.items))
-  }, [isPosDebtFlow, posDraft?.invoiceKey, posDraft?.items])
+  }, [id, isEdit, isPosDebtFlow, location.key, posDraft?.invoiceKey, posDraft?.amount, posDraft?.productNote, posDraft?.items, toast])
 
   useEffect(() => {
     if (!isPosDebtFlow || !posDraft?.invoiceKey || paid) return
     const t = setTimeout(() => {
-      saveDebtFormDraft(posDraft.invoiceKey, formRef.current, posDraft.items)
+      saveDebtFormDraft(posDraft.invoiceKey, formRef.current, posDraft.items, debtEntries)
       savePosPendingDebt({
         invoiceKey: posDraft.invoiceKey,
         invoiceTitle: posDraft.invoiceTitle,
       })
     }, 700)
     return () => clearTimeout(t)
-  }, [form, isPosDebtFlow, paid, posDraft?.invoiceKey, posDraft?.invoiceTitle, posDraft?.items])
+  }, [form, debtEntries, isPosDebtFlow, paid, posDraft?.invoiceKey, posDraft?.invoiceTitle, posDraft?.items])
 
   useEffect(() => {
     if (paid || !typeChosen) {
@@ -463,7 +505,7 @@ export default function DebtFormPage() {
         .then((res) => {
           if (seq !== suggestSeq.current) return
           const list = res.content || []
-          // Không lọc cứng theo c.company — cờ này chỉ true khi đã từng có nợ công ty,
+          // Không lọc cứng theo c.company — cờ này chỉ true khi đã từng có nợ xưởng,
           // lọc sẽ làm mất gợi ý khi tạo khoản mới / khách cá nhân.
           setSuggestions(list)
           // Khi sửa: không tự xổ gợi ý (tránh chọn nhầm khách khác → mất vai trò Bác/…)
@@ -490,19 +532,38 @@ export default function DebtFormPage() {
     return () => document.removeEventListener('mousedown', onDocClick)
   }, [])
 
+  function shouldAutofillPicker(current) {
+    return !isEdit && current.debtType === 'PERSONAL' && !current.pickerNameEdited
+  }
+
+  function withCustomerName(current, customerName) {
+    return {
+      ...current,
+      customerName,
+      pickerName: shouldAutofillPicker(current) ? customerName : current.pickerName,
+    }
+  }
+
   function update(field, value) {
-    setForm((prev) => ({ ...prev, [field]: value }))
+    setForm((prev) => {
+      if (field === 'customerName') return withCustomerName(prev, value)
+      if (field === 'pickerName') return { ...prev, pickerName: value, pickerNameEdited: true }
+      return { ...prev, [field]: value }
+    })
+    const clearPickerError = field === 'customerName' && shouldAutofillPicker(form) && value.trim()
     setFieldErrors((prev) => {
-      if (!prev[field] && !prev.form) return prev
+      if (!prev[field] && !prev.form && !(clearPickerError && prev.pickerName)) return prev
       const next = { ...prev }
       delete next[field]
       delete next.form
+      if (clearPickerError) delete next.pickerName
       return next
     })
   }
 
   function pickCustomerSuggestion(customer) {
     const ref = parseParentRef(customer.parentName || '')
+    const customerName = customer.name || ''
     setForm((prev) => {
       const company = prev.debtType === 'COMPANY'
       const parentRefType = company
@@ -512,8 +573,7 @@ export default function DebtFormPage() {
         : ref.type
       const rawName = company && !isCompanyRefType(ref.type) ? '' : ref.name
       return {
-        ...prev,
-        customerName: customer.name || '',
+        ...withCustomerName(prev, customerName),
         parentRefType,
         // Bỏ tiền tố lặp "Xưởng: Xưởng: …" khi đổ vào ô nhập
         parentName: stripParentRefNameInput(parentRefType, rawName),
@@ -526,6 +586,7 @@ export default function DebtFormPage() {
       delete next.customerName
       delete next.parentName
       delete next.form
+      if (shouldAutofillPicker(form) && customerName.trim()) delete next.pickerName
       return next
     })
   }
@@ -537,7 +598,7 @@ export default function DebtFormPage() {
       parentRefType: debtType === 'COMPANY' ? 'COMPANY_OWNER' : '',
       parentName: '',
       occurredAt: prev.occurredAt || nowVietnamLocalInput(),
-      // Autofill từ hóa đơn POS (cá nhân / công ty giống nhau)
+      // Autofill từ hóa đơn POS (cá nhân / xưởng giống nhau)
       amount:
         posDraft?.amount != null
           ? String(Math.round(Number(posDraft.amount)))
@@ -560,10 +621,14 @@ export default function DebtFormPage() {
     })
   }
 
-  function resetOccurredAtToNow(message) {
-    const now = nowVietnamLocalInput()
+  function setOccurredDate(date, options) {
+    const time = formRef.current.occurredAt.slice(11) || nowVietnamLocalInput().slice(11)
+    setOccurredAt(`${date}T${time}`, options)
+  }
+
+  function resetOccurredDateToToday(message) {
     keepOccurredErrorRef.current = Boolean(message)
-    setOccurredAt(now, { clearError: !message })
+    setOccurredDate(nowVietnamLocalInput().slice(0, 10), { clearError: !message })
     setFieldErrors((prev) => {
       const next = { ...prev }
       delete next.form
@@ -573,8 +638,8 @@ export default function DebtFormPage() {
     })
   }
 
-  function onOccurredAtFocus() {
-    const display = formatOccurredDisplay(formRef.current.occurredAt)
+  function onOccurredAtFocus(e) {
+    const display = e.target.value
     occurredFocusDisplayRef.current = display
     occurredRawRef.current = display
     occurredDirtyRef.current = false
@@ -595,30 +660,49 @@ export default function DebtFormPage() {
     occurredDirtyRef.current = false
     const raw = (occurredRawRef.current || '').trim()
     if (!raw) {
-      resetOccurredAtToNow('Ngày giờ không được trống — đã trả về thời gian hiện tại')
+      resetOccurredDateToToday('Ngày lấy không được trống — đã đặt lại về hôm nay')
       return
     }
     if (raw === occurredFocusDisplayRef.current.trim()) {
       occurredRawRef.current = ''
       return
     }
-    const parsed = parseStrictDisplayDate(raw, 'dd/MM/yyyy HH:mm')
+    const parsed = parseStrictDisplayDate(raw)
     if (!parsed) {
-      resetOccurredAtToNow('Không nhập ngày không tồn tại — đã trả về thời gian hiện tại')
+      resetOccurredDateToToday('Ngày không tồn tại — đã đặt lại về hôm nay')
       return
     }
-    setOccurredAt(toDateTimeLocal(parsed), { clearError: true })
+    setOccurredDate(toYmd(parsed))
+  }
+
+  function updateDebtEntry(key, field, value) {
+    setDebtEntries((rows) => rows.map((row) => row.key === key ? { ...row, [field]: value } : row))
+    setEntryErrors((prev) => {
+      if (!prev[key]) return prev
+      const fields = { ...prev[key] }
+      if (field === 'lines') {
+        delete fields.amount
+        delete fields.note
+      } else {
+        delete fields[field]
+      }
+      return { ...prev, [key]: fields }
+    })
   }
 
   async function onSubmit(e) {
     e.preventDefault()
-    if (paid) return
+    if (paid || loading) return
 
-    const errors = validateForm(form)
+    const errors = validateForm(form, !isBatchEntry)
+    const rowErrors = isBatchEntry ? validateDebtEntries(debtEntries) : {}
     setFieldErrors(errors)
-    if (Object.keys(errors).length > 0) {
+    setEntryErrors(rowErrors)
+    const firstRowError = Object.values(rowErrors)[0]
+    const firstError = Object.values(errors)[0] || Object.values(firstRowError || {})[0]
+    if (firstError) {
       const formElement = e.currentTarget
-      toast.error(Object.values(errors)[0])
+      toast.error(firstError)
       requestAnimationFrame(() => formElement.querySelector('[aria-invalid="true"], .field-invalid input, .field-invalid textarea')?.focus())
       return
     }
@@ -630,18 +714,33 @@ export default function DebtFormPage() {
         : form.parentRefType || '',
       form.parentName,
     )
-    const productNote = form.productNote.trim()
-    const payload = {
+    const customer = {
       debtType: form.debtType,
       customerName: form.customerName.trim(),
       parentName,
       pickerName: form.pickerName.trim(),
+    }
+    const productNote = form.productNote.trim()
+    const payload = {
+      ...customer,
       amount: Number(form.amount),
       productNote,
       occurredAt: toApiDateTime(form.occurredAt),
     }
     try {
-      if (isEdit) {
+      if (isBatchEntry && !isPosDebtFlow) {
+        const debts = debtEntries.map((row) => ({ ...customer, ...debtEntryPayload(row) }))
+        const clientRequestId = debtRequestIds.idFor(debts)
+        const created = await api('/api/debts/batch', {
+          method: 'POST',
+          inlineErrors: true,
+          body: JSON.stringify({ clientRequestId, debts }),
+        })
+        debtRequestIds.reset()
+        toast.success(`Đã lưu ${created.count} khoản nợ`)
+        bypassLeaveBlockRef.current = true
+        navigate(`/customers/${created.customerId}`)
+      } else if (isEdit) {
         const updated = await api(`/api/debts/${id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
@@ -649,7 +748,9 @@ export default function DebtFormPage() {
         toast.success('Đã lưu thay đổi khoản nợ')
         bypassLeaveBlockRef.current = true
         navigate(updated?.customerId ? `/customers/${updated.customerId}` : '/')
-      } else if (posDraft?.items?.length) {
+      } else if (isPosDebtFlow) {
+        const [invoiceRow, ...otherRows] = debtEntries
+        const invoiceDebt = debtEntryPayload(invoiceRow, form.occurredAt.slice(11, 16) || '00:00')
         // unitId trên giỏ POS có thể cũ sau khi sửa hàng — khớp lại đơn vị hiện tại; không khớp thì báo lỗi
         // (không tự hạ về đơn vị cơ bản — sẽ sai giá và sai tồn).
         const saleItems = await Promise.all(
@@ -664,7 +765,7 @@ export default function DebtFormPage() {
               unitFactor: it.unitFactor,
               name: it.name,
             })
-            return { productId, qty, productUnitId, unitPrice }
+            return { productId, qty, productUnitId, variantId: it.variantId, unitPrice }
           }),
         )
         const salePayload = {
@@ -677,8 +778,9 @@ export default function DebtFormPage() {
           parentName: payload.parentName,
           pickerName: payload.pickerName,
           note: posDraft.note || null,
-          productNote,
-          occurredAt: payload.occurredAt,
+          productNote: invoiceDebt.productNote,
+          occurredAt: invoiceDebt.occurredAt,
+          ...(otherRows.length > 0 && { additionalDebts: otherRows.map((row) => debtEntryPayload(row)) }),
         }
         await api('/api/sales', {
           method: 'POST',
@@ -692,15 +794,9 @@ export default function DebtFormPage() {
         toast.success('Đã ghi nợ hóa đơn')
         bypassLeaveBlockRef.current = true
         navigate('/pos')
-      } else {
-        const created = await api('/api/debts', { method: 'POST', body: JSON.stringify(payload) })
-        toast.success('Tạo khoản nợ thành công')
-        bypassLeaveBlockRef.current = true
-        // Về trang chi tiết khách (không về Tổng hợp)
-        navigate(created?.customerId ? `/customers/${created.customerId}` : '/')
       }
     } catch (err) {
-      const mapped = mapApiErrorToFields(err.message)
+      const mapped = isBatchEntry ? { form: err.message || 'Không thể lưu các khoản nợ' } : mapApiErrorToFields(err.message)
       setFieldErrors(mapped)
       toast.error(err.message || (isEdit ? 'Lưu khoản nợ thất bại' : 'Tạo khoản nợ thất bại'))
     } finally {
@@ -726,18 +822,18 @@ export default function DebtFormPage() {
   }
 
   return (
-    <section className="panel form-page">
+    <section className="panel form-page debt-form-page">
       <div className="form-page-head">
-        {isPosDebtFlow ? (
-          <button type="button" className="form-back" onClick={backToPosInvoice}>
-            ← Quay lại hóa đơn
-          </button>
-        ) : (
-          <Link className="form-back" to="/">
-            ← Quay lại danh sách nợ &amp; ghi nợ
-          </Link>
-        )}
-        <div className="form-page-title-row">
+        <div className={`form-page-title-row${isEdit ? '' : ' debt-create-title-row'}`}>
+          {isPosDebtFlow ? (
+            <button type="button" className="form-back debt-back-to-invoice" onClick={backToPosInvoice}>
+              ← Quay lại hóa đơn
+            </button>
+          ) : (
+            <Link className="form-back" to="/">
+              <span aria-hidden="true">←</span> Quay lại danh sách
+            </Link>
+          )}
           <h1>{isEdit ? 'Sửa khoản nợ' : 'Tạo khoản nợ'}</h1>
           {isEdit && (
             <span className={`status-badge ${paid ? 'status-paid' : 'status-unpaid'}`}>
@@ -745,30 +841,12 @@ export default function DebtFormPage() {
             </span>
           )}
         </div>
-        <p className="form-page-lead">
-          {paid
-            ? 'Khoản này đã hết nợ. Muốn sửa lại thì bấm “Mở lại còn nợ” bên dưới.'
-            : isPosDebtFlow && posDraft?.invoiceTitle
-              ? posDraft.resumeDebtForm
-                ? `Tiếp tục ghi nợ ${posDraft.invoiceTitle} — giỏ hàng và số tiền đã cập nhật theo hóa đơn trên quầy.`
-                : `Ghi nợ từ ${posDraft.invoiceTitle} trên quầy bán hàng.`
-              : typeChosen
-                ? isCompany
-                  ? 'Ghi nợ công ty — điền tên công ty, người lấy hàng và số tiền.'
-                  : 'Ghi nợ cá nhân — điền tên khách, người lấy hộ và số tiền.'
-                : 'Chọn loại ghi nợ trước khi điền thông tin.'}
-        </p>
-      </div>
-
-      {isPosDebtFlow && posCartChanged && !paid && (
-        <div className="notice" role="status">
-          <p className="notice-title">Giỏ hàng đã thay đổi</p>
-          <p>
-            Số tiền và ghi chú hàng đã được cập nhật theo hóa đơn trên quầy. Vui lòng kiểm tra lại
-            trước khi lưu.
+        {paid && (
+          <p className="form-page-lead">
+            Khoản này đã hết nợ. Muốn sửa lại thì bấm “Mở lại còn nợ” bên dưới.
           </p>
-        </div>
-      )}
+        )}
+      </div>
 
       {paid && (
         <div className="notice notice-paid">
@@ -801,6 +879,7 @@ export default function DebtFormPage() {
 
       <ConfirmDialog
         open={confirmLeave}
+        cardClassName="debt-leave-dialog"
         title={
           isPosDebtFlow ? 'Thoát ghi nợ?' : isEdit ? 'Thoát khi đang sửa khoản nợ?' : 'Thoát khi đang tạo khoản nợ?'
         }
@@ -833,15 +912,15 @@ export default function DebtFormPage() {
             <span className="debt-type-card-icon" aria-hidden>
               <Building2 size={40} strokeWidth={1.75} />
             </span>
-            <span className="debt-type-card-title">Công ty</span>
+            <span className="debt-type-card-title">Xưởng</span>
             <span className="debt-type-card-desc">
-              Ghi nợ cho công ty — có tên người lấy hàng.
+              Ghi nợ cho xưởng — có tên người lấy hàng.
             </span>
           </button>
           {fieldErrors.debtType && (
-            <p className="error" role="alert">
+            <InlineError className="error" role="alert">
               {fieldErrors.debtType}
-            </p>
+            </InlineError>
           )}
         </div>
       ) : (
@@ -849,14 +928,15 @@ export default function DebtFormPage() {
           {!isEdit && (
             <div className="debt-type-switch">
               <span className={`debt-type-badge ${isCompany ? 'type-company' : 'type-personal'}`}>
-                {isCompany ? 'Công ty' : 'Cá nhân'}
+                {isCompany ? 'Xưởng' : 'Cá nhân'}
               </span>
               <button
                 type="button"
-                className="ghost"
+                className="debt-change-type"
                 disabled={paid}
                 onClick={() => {
-                  setForm((prev) => ({ ...empty, occurredAt: nowVietnamLocalInput() }))
+                  setForm({ ...empty, occurredAt: nowVietnamLocalInput() })
+                  setEntryErrors({})
                   setFieldErrors({})
                 }}
               >
@@ -875,18 +955,57 @@ export default function DebtFormPage() {
                   onChange={(e) => update('debtType', e.target.value)}
                 >
                   <option value="PERSONAL">Cá nhân</option>
-                  <option value="COMPANY">Công ty</option>
+                  <option value="COMPANY">Xưởng</option>
                 </select>
               </label>
             </div>
           )}
 
           <div className="form-section">
-            <h2 className="form-section-title">{isCompany ? 'Thông tin công ty' : 'Thông tin khách'}</h2>
-            <div className="form-grid">
+            <h2 className="form-section-title">{isCompany ? 'Thông tin xưởng' : 'Thông tin khách'}</h2>
+            <div className="form-grid debt-customer-grid">
+              {!isBatchEntry && <div className={`field${fieldErrors.occurredAt ? ' field-invalid' : ''}`}>
+                <span className="field-label">
+                  Ngày lấy <span className="req">*</span>
+                </span>
+                <DatePicker
+                  {...datePickerViProps}
+                  selected={parseDateTimeLocal(form.occurredAt)}
+                  onChange={(date) => {
+                    acceptValidDateChange(date, (valid) => {
+                      occurredDirtyRef.current = false
+                      if (keepOccurredErrorRef.current) {
+                        keepOccurredErrorRef.current = false
+                        setOccurredDate(toYmd(valid), { clearError: false })
+                        return
+                      }
+                      setOccurredDate(toYmd(valid))
+                    })
+                  }}
+                  onChangeRaw={onOccurredAtChangeRaw}
+                  onFocus={onOccurredAtFocus}
+                  onBlur={onOccurredAtBlur}
+                  placeholderText="dd/MM/yyyy"
+                  disabled={paid}
+                  showMonthDropdown
+                  showYearDropdown
+                  dropdownMode="select"
+                  calendarClassName="debt-date-calendar"
+                  popperClassName="debt-date-popper"
+                  popperPlacement="bottom-start"
+                  showPopperArrow={false}
+                  className={`datepicker-input${fieldErrors.occurredAt ? ' input-invalid' : ''}`}
+                />
+                {fieldErrors.occurredAt && (
+                  <InlineError as="span" className="field-error" role="alert">
+                    {fieldErrors.occurredAt}
+                  </InlineError>
+                )}
+              </div>}
+
               <label className={`field${fieldErrors.customerName ? ' field-invalid' : ''}`}>
                 <span className="field-label">
-                  {isCompany ? 'Tên công ty' : 'Tên khách hàng'} <span className="req">*</span>
+                  {isCompany ? 'Tên xưởng' : 'Tên khách hàng'} <span className="req">*</span>
                 </span>
                 <div className="debt-filter-suggest-wrap" ref={nameSuggestRef}>
                   <input
@@ -899,7 +1018,7 @@ export default function DebtFormPage() {
                         setShowSuggest(true)
                       }
                     }}
-                    placeholder={isCompany ? 'Ví dụ: Công ty ABC' : 'Ví dụ: Nguyễn Văn An'}
+                    placeholder={isCompany ? 'Ví dụ: Xưởng ABC' : 'Ví dụ: Nguyễn Văn An'}
                     autoComplete="off"
                     aria-autocomplete="list"
                     aria-expanded={showSuggest}
@@ -933,86 +1052,12 @@ export default function DebtFormPage() {
                     </ul>
                   )}
                 </div>
-                {fieldErrors.customerName ? (
-                  <span className="field-error" role="alert">
+                {fieldErrors.customerName && (
+                  <InlineError as="span" className="field-error" role="alert">
                     {fieldErrors.customerName}
-                  </span>
-                ) : (
-                  <span className="field-hint">{form.customerName.length}/80 ký tự</span>
+                  </InlineError>
                 )}
               </label>
-
-              {typeChosen && (
-                <div className={`field full${fieldErrors.parentName ? ' field-invalid' : ''}`}>
-                  <span className="field-label">
-                    {isCompany ? 'Vai trò người lấy' : 'Lựa chọn quan hệ / xưởng'}
-                  </span>
-                  <div
-                    className="parent-ref-chips"
-                    role={isCompany ? 'radiogroup' : 'group'}
-                    aria-label={isCompany ? 'Vai trò người lấy' : 'Lựa chọn quan hệ / xưởng (không bắt buộc)'}
-                  >
-                    {(isCompany ? COMPANY_REF_TYPES : PARENT_REF_TYPES).map((t) => {
-                      const selected = t.value === form.parentRefType
-                      return (
-                        <button
-                          key={t.value}
-                          type="button"
-                          role={isCompany ? 'radio' : 'button'}
-                          aria-checked={isCompany ? selected : undefined}
-                          aria-pressed={!isCompany ? selected : undefined}
-                          className={selected ? 'parent-ref-chip is-selected' : 'parent-ref-chip'}
-                          disabled={paid}
-                          onClick={() => {
-                            // Cá nhân: bấm lại chip đang chọn → bỏ chọn (chỉ còn note)
-                            if (!isCompany && selected) {
-                              update('parentRefType', '')
-                              return
-                            }
-                            setForm((prev) => ({
-                              ...prev,
-                              parentRefType: t.value,
-                              parentName: stripParentRefNameInput(t.value, prev.parentName),
-                            }))
-                          }}
-                        >
-                          {t.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  {!isCompany && (
-                    <input
-                      className="parent-ref-name"
-                      disabled={paid}
-                      maxLength={parentRefNameMaxLength(form.parentRefType || '')}
-                      value={form.parentName}
-                      onChange={(e) => update('parentName', e.target.value)}
-                      onBlur={() => {
-                        const cleaned = stripParentRefNameInput(
-                          form.parentRefType || '',
-                          form.parentName,
-                        )
-                        if (cleaned !== form.parentName) update('parentName', cleaned)
-                      }}
-                      placeholder={parentRefPlaceholder(form.parentRefType || '')}
-                      aria-invalid={Boolean(fieldErrors.parentName)}
-                    />
-                  )}
-                  {fieldErrors.parentName ? (
-                    <span className="field-error" role="alert">
-                      {fieldErrors.parentName}
-                    </span>
-                  ) : !isCompany ? (
-                    <span className="field-hint">
-                      {form.parentName.length}/{parentRefNameMaxLength(form.parentRefType || '')} — không
-                      bắt buộc chọn quan hệ; có thể chỉ ghi chú bên dưới
-                    </span>
-                  ) : (
-                    <span className="field-hint">Chọn chủ công ty hoặc nhân viên công ty</span>
-                  )}
-                </div>
-              )}
 
               <label className={`field${fieldErrors.pickerName ? ' field-invalid' : ''}`}>
                 <span className="field-label">
@@ -1030,68 +1075,78 @@ export default function DebtFormPage() {
                   }
                   aria-invalid={Boolean(fieldErrors.pickerName)}
                 />
-                {fieldErrors.pickerName ? (
-                  <span className="field-error" role="alert">
+                {fieldErrors.pickerName && (
+                  <InlineError as="span" className="field-error" role="alert">
                     {fieldErrors.pickerName}
-                  </span>
-                ) : (
-                  <span className="field-hint">{form.pickerName.length}/80 ký tự</span>
+                  </InlineError>
                 )}
               </label>
 
-              <div className={`field${fieldErrors.occurredAt ? ' field-invalid' : ''}`}>
-                <span className="field-label">
-                  Ngày giờ lấy <span className="req">*</span>
-                </span>
-                <div className="datetime-input-row">
-                  <DatePicker
-                    {...datePickerViProps}
-                    selected={parseDateTimeLocal(form.occurredAt)}
-                    onChange={(date) => {
-                      acceptValidDateChange(date, (valid) => {
-                        occurredDirtyRef.current = false
-                        if (keepOccurredErrorRef.current) {
-                          keepOccurredErrorRef.current = false
-                          setOccurredAt(toDateTimeLocal(valid), { clearError: false })
-                          return
-                        }
-                        setOccurredAt(toDateTimeLocal(valid), { clearError: true })
-                      })
+              {typeChosen && (
+                <div className={`field debt-parent-ref-field${fieldErrors.parentName ? ' field-invalid' : ''}`}>
+                  <label className="field-label" htmlFor="debt-parent-ref">
+                    {isCompany ? 'Vai trò người lấy' : 'Lựa chọn quan hệ / xưởng'}
+                  </label>
+                  <select
+                    id="debt-parent-ref"
+                    className={isCompany ? undefined : 'debt-personal-ref-select'}
+                    value={form.parentRefType}
+                    disabled={paid}
+                    aria-invalid={Boolean(fieldErrors.parentName)}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      update('parentRefType', value)
+                      update('parentName', stripParentRefNameInput(value, form.parentName))
                     }}
-                    onChangeRaw={onOccurredAtChangeRaw}
-                    onFocus={onOccurredAtFocus}
-                    onBlur={onOccurredAtBlur}
-                    showTimeSelect
-                    timeIntervals={1}
-                    timeCaption="Giờ"
-                    dateFormat="dd/MM/yyyy HH:mm"
-                    placeholderText="dd/MM/yyyy HH:mm"
-                    disabled={paid}
-                    showMonthDropdown
-                    showYearDropdown
-                    dropdownMode="select"
-                    className={`datepicker-input${fieldErrors.occurredAt ? ' input-invalid' : ''}`}
-                  />
-                  <button
-                    type="button"
-                    className="btn-reset-now"
-                    disabled={paid}
-                    onClick={() => resetOccurredAtToNow('')}
-                    title="Đặt lại về thời gian hiện tại"
                   >
-                    Hiện tại
-                  </button>
+                    {hasLegacyRelation && (
+                      <option value={form.parentRefType} hidden>{parentRefMeta(form.parentRefType).label}</option>
+                    )}
+                    {(isCompany ? COMPANY_REF_TYPES : PERSONAL_RELATION_OPTIONS).map(({ value, label }) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                  {!isCompany && (
+                    <input
+                      className="parent-ref-name"
+                      disabled={paid}
+                      maxLength={parentRefNameMaxLength(form.parentRefType || '')}
+                      value={form.parentName}
+                      onChange={(e) => update('parentName', e.target.value)}
+                      onBlur={() => {
+                        const cleaned = stripParentRefNameInput(
+                          form.parentRefType || '',
+                          form.parentName,
+                        )
+                        if (cleaned !== form.parentName) update('parentName', cleaned)
+                      }}
+                      placeholder={parentRefPlaceholder(form.parentRefType || '')}
+                      aria-label="Tên người thân hoặc xưởng"
+                      aria-invalid={Boolean(fieldErrors.parentName)}
+                    />
+                  )}
+                  {fieldErrors.parentName ? (
+                    <InlineError as="span" className="field-error" role="alert">
+                      {fieldErrors.parentName}
+                    </InlineError>
+                  ) : isCompany && (
+                    <span className="field-hint">Chọn chủ xưởng hoặc nhân viên xưởng</span>
+                  )}
                 </div>
-                {fieldErrors.occurredAt && (
-                  <span className="field-error" role="alert">
-                    {fieldErrors.occurredAt}
-                  </span>
-                )}
-              </div>
+              )}
             </div>
           </div>
 
-          <div className="form-section">
+          {isBatchEntry ? (
+            <DebtEntryRows rows={debtEntries} errors={entryErrors} loading={loading} invoiceTitle={isPosDebtFlow ? invoiceLeaveLabel : undefined}
+              onChange={updateDebtEntry}
+              onRemoveInvoiceLine={removeInvoiceLine}
+              onAdd={() => setDebtEntries((rows) => [...rows, newDebtEntry(rows.at(-1)?.date)])}
+              onRemove={(key) => setDebtEntries((rows) => rows.length === 1
+                ? [newDebtEntry()]
+                : rows.filter((row) => row.key !== key))}
+            />
+          ) : <div className="form-section">
             <h2 className="form-section-title">Số tiền & hàng hóa</h2>
             <div className="form-grid">
               <label className={`field field-amount full${fieldErrors.amount ? ' field-invalid' : ''}`}>
@@ -1109,9 +1164,9 @@ export default function DebtFormPage() {
                   aria-invalid={Boolean(fieldErrors.amount)}
                 />
                 {fieldErrors.amount && (
-                  <span className="field-error" role="alert">
+                  <InlineError as="span" className="field-error" role="alert">
                     {fieldErrors.amount}
-                  </span>
+                  </InlineError>
                 )}
               </label>
               <label className={`field full${fieldErrors.productNote ? ' field-invalid' : ''}`}>
@@ -1127,40 +1182,38 @@ export default function DebtFormPage() {
                   style={{ whiteSpace: 'pre-wrap' }}
                 />
                 {fieldErrors.productNote ? (
-                  <span className="field-error" role="alert">
+                  <InlineError as="span" className="field-error" role="alert">
                     {fieldErrors.productNote}
-                  </span>
+                  </InlineError>
                 ) : (
                   <span className="field-hint">{form.productNote.length}/2000 ký tự</span>
                 )}
               </label>
             </div>
-          </div>
+          </div>}
 
           {fieldErrors.form && (
-            <p className="error form-error" role="alert">
+            <InlineError className="error form-error" role="alert">
               {fieldErrors.form}
-            </p>
+            </InlineError>
           )}
 
           <div className="form-actions">
-            {isPosDebtFlow && (
-              <button type="button" className="ghost btn-lg" onClick={backToPosInvoice}>
-                Quay lại hóa đơn
-              </button>
+            {isBatchEntry && (
+              <span className="debt-entry-total">Tổng tiền <strong>{formatMoney(totalDebtAmount)}</strong></span>
             )}
-            <button type="button" className="btn-cancel btn-lg" onClick={cancelDebtForm}>
-              Hủy
-            </button>
-            <button type="submit" className="btn-lg" disabled={loading || paid}>
-              {loading
-                ? 'Đang lưu…'
-                : isEdit
-                  ? 'Lưu thay đổi'
-                  : isPosDebtFlow
-                    ? 'Ghi nợ hóa đơn'
-                    : 'Tạo khoản nợ'}
-            </button>
+            <div className="debt-action-buttons">
+              <button type="button" className="btn-cancel btn-lg" onClick={cancelDebtForm}>
+                Hủy
+              </button>
+              <button type="submit" className="btn-lg" disabled={loading || paid}>
+                {loading
+                  ? 'Đang lưu…'
+                  : isEdit
+                    ? 'Lưu thay đổi'
+                    : 'Lưu khoản nợ'}
+              </button>
+            </div>
           </div>
         </form>
       )}

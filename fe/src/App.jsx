@@ -2,9 +2,12 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-rou
 import { AuthProvider, useAuth } from './features/auth/AuthContext'
 import LoginPage from './features/auth/LoginPage'
 import SettingsPage from './features/auth/SettingsPage'
+import LoginBackgroundSettings from './features/auth/LoginBackgroundSettings'
+import ShopNameSettings from './features/auth/ShopNameSettings'
 import BackupPage from './features/auth/BackupPage'
 import ChangePasswordForm from './features/auth/ChangePasswordForm'
 import InventorySettings from './features/auth/InventorySettings'
+import BankQrSettings from './features/auth/BankQrSettings'
 import PinSettings from './features/auth/PinSettings'
 import CustomerDetailPage from './features/customers/CustomerDetailPage'
 import CustomerListPage from './features/customers/CustomerListPage'
@@ -48,6 +51,7 @@ const router = createBrowserRouter([
           { path: 'trash', element: <TrashPage /> },
           { path: 'debts', element: <Navigate to="/" replace /> },
           { path: 'debts/new', element: <DebtFormPage /> },
+          { path: 'debts/new/batch', element: <Navigate to="/debts/new" replace /> },
           { path: 'debts/:id/edit', element: <DebtFormPage /> },
           { path: 'customers', element: <CustomerListPage /> },
           { path: 'customers/:id', element: <CustomerDetailPage /> },
@@ -62,8 +66,11 @@ const router = createBrowserRouter([
             element: <SettingsPage />,
             children: [
               { index: true, element: <Navigate to="password" replace /> },
+              { path: 'shop-name', element: <ShopNameSettings /> },
+              { path: 'login-background', element: <LoginBackgroundSettings /> },
               { path: 'password', element: <ChangePasswordForm /> },
               { path: 'inventory', element: <InventorySettings /> },
+              { path: 'bank-qr', element: <BankQrSettings /> },
               { path: 'pin', element: <PinSettings /> },
               { path: 'backup', element: <BackupPage /> },
             ],

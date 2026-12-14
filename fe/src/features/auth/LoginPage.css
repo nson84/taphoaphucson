@@ -1,0 +1,124 @@
+/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/swift-liger-76
+   MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati) */
+
+.auth-page:has(> .auth-card--login) {
+  background: #244d4a var(--login-background, url('../../assets/login-mountain-lake.png')) 60% center / cover no-repeat;
+}
+
+.login-background-preview {
+  display: block;
+  width: min(100%, 42rem);
+  aspect-ratio: 16 / 9;
+  margin: var(--space-4) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  object-fit: cover;
+  object-position: 60% center;
+}
+
+.auth-card.auth-card--login {
+  --login-shadow: rgba(133, 189, 215, 0.88);
+  --login-button-fill: linear-gradient(45deg, var(--accent), #08758a);
+  width: min(100%, 390px);
+  padding: 1.5rem clamp(1rem, 5vw, 2rem);
+  background: linear-gradient(0deg, #fff, #f4f7fb);
+  border: 5px solid #fff;
+  border-radius: 40px;
+  box-shadow: 0 30px 30px -20px var(--login-shadow);
+}
+
+.auth-card--login .auth-card-header {
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+.auth-card--login .auth-card-body {
+  padding: 0;
+  gap: 1rem;
+}
+
+.auth-card--login .auth-card-body h1 {
+  margin: 0.35rem 0 0.2rem;
+  color: var(--accent);
+  font-size: clamp(1.5rem, 5vw, 30px);
+  font-weight: 900;
+  text-align: center;
+}
+
+.auth-card--login .auth-input-wrap {
+  min-height: 52px;
+  background: #fff;
+  border: 2px solid transparent;
+  border-radius: 20px;
+  box-shadow: 0 10px 10px -5px #cff0ff;
+}
+
+.auth-card--login .auth-input-wrap:focus-within {
+  border-inline-color: #12b1d1;
+}
+
+.auth-card--login .auth-input-wrap input {
+  padding-inline: 1rem;
+}
+
+.auth-input-wrap.auth-password-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: 4px;
+}
+
+.auth-password-field input::-ms-reveal {
+  display: none;
+}
+
+.auth-card--login .auth-password-toggle {
+  background: var(--panel);
+  color: var(--accent-hover);
+  border: 1px solid var(--line);
+}
+
+.auth-card.auth-card--login .auth-password-toggle:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.auth-card--login .auth-password-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.auth-card--login .auth-submit {
+  background: var(--login-button-fill);
+  border-radius: 20px;
+  box-shadow: 0 20px 10px -15px var(--login-shadow);
+  transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+}
+
+.auth-card--login .auth-submit:is(:hover, :focus-visible, :active):not(:disabled) {
+  background: var(--login-button-fill);
+}
+
+.auth-card--login .auth-submit:hover:not(:disabled) {
+  transform: scale(1.03);
+  box-shadow: 0 23px 10px -20px var(--login-shadow);
+}
+
+.auth-card--login .auth-submit:active:not(:disabled) {
+  transform: scale(0.95);
+  box-shadow: 0 15px 10px -10px var(--login-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card--login .auth-submit {
+    transition: none;
+  }
+
+  .auth-card--login .auth-submit:is(:hover, :active):not(:disabled) {
+    transform: none;
+  }
+}

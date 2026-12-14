@@ -146,6 +146,14 @@ pub(crate) async fn preview_sales(
     token: String,
     options: Option<SaleOptions>,
 ) -> Result<SalePageView, String> {
+    sales(&state, token, options)
+}
+
+pub(crate) fn sales(
+    state: &PreviewState,
+    token: String,
+    options: Option<SaleOptions>,
+) -> Result<SalePageView, String> {
     state.with_session(&token, |db| list_sales(db, options.unwrap_or_default()))
 }
 
@@ -180,6 +188,14 @@ pub(crate) async fn preview_sale(
     token: String,
     id: String,
 ) -> Result<SaleView, String> {
+    sale(&state, token, id)
+}
+
+pub(crate) fn sale(
+    state: &PreviewState,
+    token: String,
+    id: String,
+) -> Result<SaleView, String> {
     state.with_session(&token, |db| {
         sale_read::get(db, sale_id(&id)?)
             .map_err(|_| "Không thể đọc hóa đơn".to_string())?
@@ -191,6 +207,14 @@ pub(crate) async fn preview_sale(
 #[tauri::command]
 pub(crate) async fn preview_cancel_sale(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+) -> Result<SaleView, String> {
+    cancel_preview_sale(&state, token, id)
+}
+
+pub(crate) fn cancel_preview_sale(
+    state: &PreviewState,
     token: String,
     id: String,
 ) -> Result<SaleView, String> {

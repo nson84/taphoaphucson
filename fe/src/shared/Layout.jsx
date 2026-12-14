@@ -13,13 +13,25 @@ import {
 import { useAuth } from '../features/auth/AuthContext'
 import { api } from './api'
 
+const DEFAULT_SHOP_NAME = 'Tạp hóa Phúc Sơn'
+
 export default function Layout() {
   const { username, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [shopName, setShopName] = useState(null)
+  const [shopNameError, setShopNameError] = useState('')
   const [stockAlert, setStockAlert] = useState({ enabled: false, threshold: 10, lowStockCount: 0 })
   const menuRef = useRef(null)
+
+  useEffect(() => {
+    let active = true
+    api('/api/settings/shop-name')
+      .then((name) => { if (active) setShopName(name) })
+      .catch((error) => { if (active) setShopNameError(error.message) })
+    return () => { active = false }
+  }, [])
 
   const loadStockAlert = useCallback(() => {
     api('/api/settings/inventory', { inlineErrors: true })
@@ -50,12 +62,13 @@ export default function Layout() {
   }
 
   const showStockBadge = stockAlert.enabled && stockAlert.lowStockCount > 0
+  const displayedShopName = shopName ?? DEFAULT_SHOP_NAME
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div>
-          <p className="brand">Tạp hóa Phúc Sơn</p>
+        <div className="topbar-brand">
+          <p className="brand" title={displayedShopName}>{displayedShopName}</p>
           <p className="sub">Quản lý công nợ</p>
         </div>
         <nav>
@@ -125,7 +138,7 @@ export default function Layout() {
         </div>
       </header>
       <main className="content">
-        <Outlet />
+        <Outlet context={{ shopName, shopNameError, setShopName }} />
       </main>
     </div>
   )

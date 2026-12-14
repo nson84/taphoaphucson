@@ -29,10 +29,11 @@ export function shouldCapturePosBarcode(searchInput) {
 /**
  * @param {object} opts
  * @param {import('react').RefObject<HTMLInputElement|null>} opts.searchRef
+ * @param {boolean} [opts.enabled]
  * @param {(code: string) => void|Promise<void>} opts.onEnter
  * @param {(partial: string) => void} opts.onInput
  */
-export function usePosBarcodeWedge({ searchRef, onEnter, onInput }) {
+export function usePosBarcodeWedge({ searchRef, onEnter, onInput, enabled = true }) {
   const bufferRef = useRef('')
   const lastKeyAtRef = useRef(0)
   const idleTimerRef = useRef(0)
@@ -74,6 +75,10 @@ export function usePosBarcodeWedge({ searchRef, onEnter, onInput }) {
   }
 
   useEffect(() => {
+    if (!enabled) {
+      clearBuffer()
+      return undefined
+    }
     function onKeyDown(e) {
       if (e.repeat) return
       if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -110,7 +115,7 @@ export function usePosBarcodeWedge({ searchRef, onEnter, onInput }) {
       window.removeEventListener('keydown', onKeyDown, true)
       clearIdleTimer()
     }
-  }, [searchRef])
+  }, [searchRef, enabled])
 
   return { clearBuffer }
 }

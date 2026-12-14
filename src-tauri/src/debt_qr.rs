@@ -12,6 +12,7 @@ static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{M}+").unwrap())
 pub(crate) enum Error {
     Disabled,
     InvalidConfig,
+    InvalidImage,
     MissingCustomer,
     InvalidAmount,
     NoCodeAvailable,
@@ -68,17 +69,18 @@ fn read_config(db: &Connection) -> Result<Config> {
     if !config.enabled {
         return Err(Error::Disabled);
     }
+    Ok(config)
+}
+
+pub(crate) fn valid_destination(bank_bin: &str, account_no: &str, account_name: &str) -> bool {
     let safe_segment = |value: &str, max: usize| {
+        let value = value.trim();
         !value.is_empty() && value.len() <= max && value.bytes().all(|b| b.is_ascii_alphanumeric())
     };
-    if !safe_segment(config.bank_bin.trim(), 20)
-        || !safe_segment(config.account_no.trim(), 40)
-        || config.account_name.trim().is_empty()
-        || config.account_name.encode_utf16().count() > 80
-    {
-        return Err(Error::InvalidConfig);
-    }
-    Ok(config)
+    safe_segment(bank_bin, 20)
+        && safe_segment(account_no, 40)
+        && !account_name.trim().is_empty()
+        && account_name.encode_utf16().count() <= 80
 }
 
 fn ascii_upper(raw: &str) -> String {
@@ -146,6 +148,10 @@ fn create_with(
 ) -> Result<DebtQr> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let config = read_config(&tx)?;
+    let image_destination = crate::bank_qr::image_destination(&tx).map_err(|_| Error::InvalidImage)?;
+    if image_destination.is_none() && !valid_destination(&config.bank_bin, &config.account_no, &config.account_name) {
+        return Err(Error::InvalidConfig);
+    }
     let name: String = tx
         .query_row(
             "SELECT name FROM customers WHERE id = ?1",
@@ -174,23 +180,33 @@ fn create_with(
     let code = code.ok_or(Error::NoCodeAvailable)?;
     let ascii = ascii_upper(&name);
     let short = ascii.get(..16).unwrap_or(&ascii).trim();
-    let transfer_content = if short.is_empty() {
+    let whole_vnd = (amount / 100).to_string();
+    let transfer_content = if image_destination.is_some() {
+        let name = ascii.strip_prefix("KHACH HANG ").or_else(|| ascii.strip_prefix("KHACH ")).unwrap_or(&ascii);
+        let short_name = name.get(..13).unwrap_or(name).trim();
+        let payer = if short_name.is_empty() { "KH".into() } else { format!("KH {short_name}") };
+        format!("{payer} CK SO NO")
+    } else if short.is_empty() {
         format!("KH NO {code}")
     } else {
         format!("KH {short} NO {code}")
     };
-    let whole_vnd = (amount / 100).to_string();
-    let qr_image_url = format!(
+    let qr_image_url = if let Some(destination) = image_destination {
+        crate::vietqr::payment_image(&destination, &whole_vnd, &transfer_content, &code).map_err(|_| Error::Database)?
+    } else {
+        let url = format!(
         "https://img.vietqr.io/image/{}-{}-qr_only.png?amount={}&addInfo={}&accountName={}",
         config.bank_bin.trim(),
         config.account_no.trim(),
         whole_vnd,
         form_encode(&transfer_content),
         form_encode(config.account_name.trim()),
-    );
-    if qr_image_url.len() > 500 {
-        return Err(Error::InvalidConfig);
-    }
+        );
+        if url.len() > 500 {
+            return Err(Error::InvalidConfig);
+        }
+        url
+    };
     tx.execute(
         "UPDATE debt_qr_payments SET status = 'SUPERSEDED' WHERE customer_id = ?1 AND status = 'ACTIVE'",
         [customer_id],

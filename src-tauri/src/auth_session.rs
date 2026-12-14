@@ -31,8 +31,7 @@ impl Sessions {
         replacement: &str,
         now: Instant,
     ) -> Result<(), String> {
-        let user = self.user(token, now).ok_or("Chưa đăng nhập")?;
-        let (user_id, username) = (user.id, user.username.clone());
+        self.user(token, now).ok_or("Chưa đăng nhập")?;
         if replacement.trim().is_empty()
             || replacement.encode_utf16().count() < 6
             || replacement.len() > 72
@@ -43,21 +42,7 @@ impl Sessions {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(failed)?;
-        self.attempts
-            .try_verify(&format!("password:{username}"), now, || {
-                Ok::<_, rusqlite::Error>(
-                    current.len() <= 72
-                        && auth_read::authenticate(&tx, &username, current)?
-                            .is_some_and(|authenticated| authenticated.id == user_id),
-                )
-            })
-            .map_err(failed)?
-            .map_err(|error| match error {
-                AttemptError::Rejected => "Mật khẩu hiện tại không đúng".into(),
-                AttemptError::Locked { retry_seconds } => {
-                    format!("Nhập sai quá nhiều lần. Vui lòng thử lại sau {retry_seconds} giây")
-                }
-            })?;
+        let user_id = self.confirm_password(&tx, token, current, now)?;
         let hash = bcrypt::hash_with_result(replacement, 10)
             .map_err(|_| "Không thể lưu mật khẩu".to_string())?
             .format_for_version(bcrypt::Version::TwoA);
@@ -67,6 +52,33 @@ impl Sessions {
         )
         .map_err(failed)?;
         tx.commit().map_err(failed)
+    }
+
+    pub(crate) fn confirm_password(
+        &mut self,
+        db: &Connection,
+        token: Uuid,
+        current: &str,
+        now: Instant,
+    ) -> Result<i64, String> {
+        let user = self.user(token, now).ok_or("Chưa đăng nhập")?;
+        let (user_id, username) = (user.id, user.username.clone());
+        self.attempts
+            .try_verify(&format!("password:{username}"), now, || {
+                Ok::<_, rusqlite::Error>(
+                    current.len() <= 72
+                        && auth_read::authenticate(db, &username, current)?
+                            .is_some_and(|authenticated| authenticated.id == user_id),
+                )
+            })
+            .map_err(|_| "Không thể xác minh mật khẩu".to_string())?
+            .map_err(|error| match error {
+                AttemptError::Rejected => "Mật khẩu hiện tại không đúng".into(),
+                AttemptError::Locked { retry_seconds } => {
+                    format!("Nhập sai quá nhiều lần. Vui lòng thử lại sau {retry_seconds} giây")
+                }
+            })?;
+        Ok(user_id)
     }
 
     pub(crate) fn login(

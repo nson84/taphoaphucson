@@ -1,7 +1,7 @@
 use crate::preview_ipc::PreviewState;
 use crate::product_ipc::ProductView;
 use crate::product_read::{self, Product};
-use phuc_son_domain::barcode::{ean13_from_prefix12, is_valid_gtin};
+use phuc_son_domain::barcode::{ean13_from_prefix12, is_numeric_code};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -401,7 +401,7 @@ fn write(
     {
         return Err(invalid("Đã có hàng không mã vạch trùng tên"));
     }
-    let real = codes.iter().any(|&(code, _)| is_valid_gtin(Some(code)));
+    let real = codes.iter().any(|&(code, kind)| kind != "SKU" && is_numeric_code(code));
     let active = input.active.unwrap_or(true);
     let physical = physical_code.is_some();
     let id = if let Some(id) = id {
@@ -475,6 +475,14 @@ pub(crate) async fn preview_create_product(
     token: String,
     input: ProductInput,
 ) -> Result<ProductView, String> {
+    create_product(&state, token, input)
+}
+
+pub(crate) fn create_product(
+    state: &PreviewState,
+    token: String,
+    input: ProductInput,
+) -> Result<ProductView, String> {
     state.with_session(&token, |db| {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         write(db, None, &input, &now)
@@ -489,12 +497,29 @@ pub(crate) async fn preview_quick_product(
     token: String,
     input: QuickProductInput,
 ) -> Result<ProductView, String> {
-    preview_create_product(state, token, input.into()).await
+    quick_product(&state, token, input)
+}
+
+pub(crate) fn quick_product(
+    state: &PreviewState,
+    token: String,
+    input: QuickProductInput,
+) -> Result<ProductView, String> {
+    create_product(state, token, input.into())
 }
 
 #[tauri::command]
 pub(crate) async fn preview_update_product(
     state: State<'_, PreviewState>,
+    token: String,
+    id: String,
+    input: ProductInput,
+) -> Result<ProductView, String> {
+    update_product(&state, token, id, input)
+}
+
+pub(crate) fn update_product(
+    state: &PreviewState,
     token: String,
     id: String,
     input: ProductInput,
@@ -563,7 +588,7 @@ mod tests {
         let mut db = db();
         let mut data = input("Sữa");
         data.barcode = Some("SKU1".into());
-        data.extra_barcodes = Some(vec![Some("036000291452".into()), Some("SKU1".into())]);
+        data.extra_barcodes = Some(vec![Some("00123".into()), Some("SKU1".into())]);
         data.units = Some(vec![UnitInput {
             name: "Thùng".into(),
             factor: 6,
@@ -578,7 +603,7 @@ mod tests {
             cost_price: None,
         }]);
         let product = write(&mut db, None, &data, "created").unwrap();
-        assert_eq!(product.barcodes, ["SKU1", "036000291452"]);
+        assert_eq!(product.barcodes, ["SKU1", "00123"]);
         assert!(product.real_barcode);
         assert_eq!(product.units[0].factor, 1);
         assert_eq!(product.cost_price, 6_300_006);

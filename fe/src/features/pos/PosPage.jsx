@@ -15,6 +15,7 @@ import { printReceipt } from '../../shared/print'
 import { createRequestIdHolder } from '../../shared/requestId'
 import { resolveSaleUnitId } from './saleUnit'
 import { roundingFor } from './cashRounding'
+import { lineTotal, sellPrice } from './cartPricing'
 import { debtAmountError } from '../../shared/moneyValidation'
 import UnitPicker from './UnitPicker'
 import NoBarcodePickerDialog from './NoBarcodePickerDialog'
@@ -29,6 +30,8 @@ import {
   clearDebtFormDraft,
   clearPosPendingDebt,
   posDebtFormDraftExists,
+  posDebtProductLabel,
+  posDebtSaleItem,
   pruneStaleDebtDrafts,
   readPosPendingDebt,
   savePosPendingDebt,
@@ -37,12 +40,52 @@ import { usePosBarcodeWedge } from './usePosBarcodeWedge'
 import { POS_STORAGE_KEY } from './posDraftStats'
 import {
   applyBarcodeNameShortcut,
+  findCompoundProducts,
   parsePosSearchQuery,
   productMatchesPosQuery,
 } from './posSearchQuery'
+import InlineError from '../../shared/InlineError'
 
 let tabSeq = 1
 let lineSeq = 1
+
+function loadCompoundProductPage(barcode, page) {
+  return api(`/api/products?q=${encodeURIComponent(barcode)}&activeOnly=true&page=${page}&size=40`)
+}
+
+function MissingBarcodeDialog({ barcode, onClose, onAdd }) {
+  const dialogRef = useRef(null)
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog.open) dialog.showModal()
+  }, [])
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="modal-card pos-missing-barcode"
+      aria-labelledby="pos-missing-barcode-title"
+      aria-describedby="pos-missing-barcode-message"
+      onCancel={(event) => { event.preventDefault(); onClose() }}
+    >
+      <div className="pos-missing-barcode-head">
+        <h2 id="pos-missing-barcode-title">Chưa có sản phẩm</h2>
+        <button type="button" className="ghost pos-missing-barcode-close" aria-label="Đóng thông báo" onClick={onClose}>
+          <X size={20} aria-hidden="true" />
+        </button>
+      </div>
+      <div id="pos-missing-barcode-message">
+        <p className="pos-missing-barcode-warning">Sản phẩm <strong>{barcode}</strong> chưa có trong cửa hàng.</p>
+        <p>Bạn muốn thêm hàng?</p>
+      </div>
+      <div className="actions">
+        <button type="button" className="btn-create" onClick={onAdd}>
+          <Plus size={18} aria-hidden="true" /> Thêm sản phẩm
+        </button>
+      </div>
+    </dialog>
+  )
+}
 
 function keySeqNum(key) {
   const n = Number(String(key || '').replace(/^inv-/, '').split('-')[0])
@@ -217,26 +260,10 @@ function cartItemsFromSale(sale) {
   )
 }
 
-function discountPerUnit(item) {
-  const price = Number(item.unitPrice) || 0
-  const v = Number(item.discountValue) || 0
-  const d = item.discountType === 'PERCENT' ? Math.round((price * Math.min(v, 100)) / 100) : v
-  return Math.min(Math.max(d, 0), price)
-}
-
-/** Giá bán thực tế sau giảm giá dòng (đơn giá - giảm giá). */
-function sellPrice(item) {
-  return (Number(item.unitPrice) || 0) - discountPerUnit(item)
-}
-
-function lineTotal(item) {
-  return (Number(item.qty) || 0) * sellPrice(item)
-}
-
 /** Ghi chú nợ: mỗi mặt hàng một dòng "-Tên xSL". */
 function buildDebtProductNote(items) {
   return (items || [])
-    .map((it) => `-${(it.name || 'Hàng').trim()} x${Number(it.qty) || 1}`)
+    .map(posDebtProductLabel)
     .join('\n')
 }
 
@@ -254,8 +281,9 @@ export default function PosPage() {
   const [q, setQ] = useState('')
   const [suggest, setSuggest] = useState([])
   const [showSuggest, setShowSuggest] = useState(false)
-  /** Mã vạch vừa quét không có trong hệ thống — hiện popup thêm hàng */
+  /** Mã vạch đã tra nhưng chưa có trong hệ thống. */
   const [barcodeMiss, setBarcodeMiss] = useState(null)
+  const [missingScannedBarcode, setMissingScannedBarcode] = useState(null)
   const [busy, setBusy] = useState(false)
   /** Khóa chống trùng hóa đơn khi bấm Thanh toán lại sau lỗi mạng */
   const [checkoutIds] = useState(createRequestIdHolder)
@@ -274,45 +302,11 @@ export default function PosPage() {
   const [quickOpen, setQuickOpen] = useState(false)
   /** { key, title } — xác nhận đóng tab còn hàng */
   const [confirmCloseTab, setConfirmCloseTab] = useState(null)
-  const [restoreBanner, setRestoreBanner] = useState(() => {
-    const n = (saved?.invoices || []).filter((inv) => (inv.items || []).length > 0).length
-    if (n <= 0) return 0
-    // Chỉ báo một lần mỗi phiên trình duyệt / app
-    try {
-      const flag = 'taphoa-pos-restore-hint'
-      if (sessionStorage.getItem(flag) === '1') return 0
-      sessionStorage.setItem(flag, '1')
-    } catch {
-      /* ignore */
-    }
-    return n
-  })
   const activeKeyRef = useRef(activeKey)
   activeKeyRef.current = activeKey
   const invoicesRef = useRef(invoices)
   invoicesRef.current = invoices
 
-  const unpaidDrafts = useMemo(
-    () => invoices.filter((inv) => (inv.items || []).length > 0),
-    [invoices],
-  )
-
-  // Banner chỉ còn khi thực sự còn giỏ dở
-  useEffect(() => {
-    if (restoreBanner > 0 && unpaidDrafts.length === 0) {
-      setRestoreBanner(0)
-    }
-  }, [restoreBanner, unpaidDrafts.length])
-
-  function openFirstUnpaidDraft() {
-    const first = unpaidDrafts[0]
-    if (!first) {
-      setRestoreBanner(0)
-      return
-    }
-    setActiveTabKey(first.key)
-    requestAnimationFrame(() => searchRef.current?.focus())
-  }
   const suppressSuggestRef = useRef(false)
   const suggestRef = useRef([])
   suggestRef.current = suggest
@@ -466,25 +460,8 @@ export default function PosPage() {
 
           let list = []
           if (parts.kind === 'compound' && (parts.barcode || parts.name)) {
-            // Mã-(tên): lấy theo mã và/hoặc tên rồi giao điều kiện (AND)
-            const queries = []
-            if (parts.barcode) queries.push(parts.barcode)
-            if (parts.name) queries.push(parts.name)
-            const pages = await Promise.all(
-              queries.map((qq) =>
-                api(
-                  `/api/products?q=${encodeURIComponent(qq)}&activeOnly=true&page=0&size=40`,
-                ).catch(() => ({ content: [] })),
-              ),
-            )
+            list = await findCompoundProducts(parts, loadCompoundProductPage, () => !cancelled)
             if (cancelled) return
-            const byId = new Map()
-            for (const page of pages) {
-              for (const p of page.content || []) {
-                if (productMatchesPosQuery(p, parts)) byId.set(p.id, p)
-              }
-            }
-            list = [...byId.values()]
           } else {
             const data = await api(
               `/api/products?q=${encodeURIComponent(term)}&activeOnly=true&page=0&size=30`,
@@ -916,7 +893,17 @@ export default function PosPage() {
     throw lastErr || new Error(`Không tìm thấy hàng hóa với mã: ${code}`)
   }
 
-  async function submitSearchCode(rawCode) {
+  function closeMissingBarcode() {
+    scanBurstRef.current = false
+    fastDigitStreakRef.current = 0
+    setMissingScannedBarcode(null)
+    setBarcodeMiss(null)
+    setQ('')
+    setShowSuggest(false)
+    requestAnimationFrame(() => searchRef.current?.focus())
+  }
+
+  async function submitSearchCode(rawCode, scanned = false) {
     const code = String(rawCode || '').trim()
     if (!code) return
     if (searchInflightRef.current.has(code)) return
@@ -941,24 +928,9 @@ export default function PosPage() {
           addProductRef.current?.(sugHit, suggestCodeLine(sugHit))
           return
         }
-        const queries = []
-        if (parts.barcode) queries.push(parts.barcode)
-        if (parts.name) queries.push(parts.name)
-        const pages = await Promise.all(
-          queries.map((qq) =>
-            api(
-              `/api/products?q=${encodeURIComponent(qq)}&activeOnly=true&page=0&size=40`,
-            ).catch(() => ({ content: [] })),
-          ),
-        )
+        const [hit] = await findCompoundProducts(parts, loadCompoundProductPage, stillCurrent, 1)
+          .catch(() => [])
         if (!stillCurrent()) return
-        const byId = new Map()
-        for (const page of pages) {
-          for (const p of page.content || []) {
-            if (productMatchesPosQuery(p, parts)) byId.set(p.id, p)
-          }
-        }
-        const hit = [...byId.values()][0]
         if (hit) {
           lastCommittedBarcodeRef.current = ''
           addProductRef.current?.(hit, suggestCodeLine(hit))
@@ -991,10 +963,14 @@ export default function PosPage() {
       if (!stillCurrent()) return
 
       // Mã số: chỉ thêm khi khớp đúng barcode/sku — không fallback gợi ý tên cũ
-      if (looksLikeBarcode(code) || /^[0-9]{8,14}$/.test(code)) {
-        const data = await api(
-          `/api/products?q=${encodeURIComponent(code)}&activeOnly=true&page=0&size=8`,
-        ).catch(() => ({ content: [] }))
+      if (scanned || looksLikeBarcode(code)) {
+        let data
+        try {
+          data = await api(`/api/products?q=${encodeURIComponent(code)}&activeOnly=true&page=0&size=8`)
+        } catch (err) {
+          if (stillCurrent()) setError(err.message || 'Lỗi tìm mã vạch')
+          return
+        }
         if (!stillCurrent()) return
         const exact =
           (data.content || []).find(
@@ -1013,6 +989,11 @@ export default function PosPage() {
         setBarcodeMiss(code)
         setQ(code)
         setSuggest([])
+        if (scanned || /^[0-9]{8,14}$/.test(code)) {
+          setShowSuggest(false)
+          setMissingScannedBarcode(code)
+          return
+        }
         setShowSuggest(true)
         requestAnimationFrame(() => {
           searchRef.current?.focus()
@@ -1067,14 +1048,15 @@ export default function PosPage() {
     const t = window.setTimeout(() => {
       if (!scanBurstRef.current) return
       if (lastCommittedBarcodeRef.current === term) return
-      void submitSearchRef.current(term)
+      void submitSearchRef.current(term, true)
     }, 180)
     return () => window.clearTimeout(t)
   }, [q, barcodeMiss])
 
   const { clearBuffer: clearWedgeBuffer } = usePosBarcodeWedge({
     searchRef,
-    onEnter: (code) => submitSearchRef.current(code),
+    enabled: !missingScannedBarcode,
+    onEnter: (code) => submitSearchRef.current(code, true),
     onInput: (partial) => {
       scanBurstRef.current = true
       suppressSuggestRef.current = true
@@ -1093,7 +1075,7 @@ export default function PosPage() {
     // Đọc giá trị DOM — tránh React state chưa kịp cập nhật ký tự cuối của máy quét
     const typed = e.currentTarget?.value ?? searchRef.current?.value ?? q
     lastCommittedBarcodeRef.current = ''
-    await submitSearchCode(typed)
+    await submitSearchCode(typed, scanBurstRef.current)
   }
 
   function updateLine(lineId, patch) {
@@ -1127,10 +1109,14 @@ export default function PosPage() {
     requestAnimationFrame(() => searchRef.current?.focus())
   }
 
+  function warnEmptyInvoice() {
+    setError('Chưa có hàng trong hóa đơn')
+  }
+
   function selectPaymentMethod(code) {
     if (code === 'DEBT') {
       if (!active?.items?.length) {
-        setError('Chưa có hàng trong hóa đơn')
+        warnEmptyInvoice()
         return
       }
       setConfirmDebt(true)
@@ -1155,7 +1141,7 @@ export default function PosPage() {
 
   function goDebtForm() {
     if (!active || active.items.length === 0) {
-      setError('Chưa có hàng trong hóa đơn')
+      warnEmptyInvoice()
       return
     }
     if (!assertCartSellPrices()) return
@@ -1173,19 +1159,16 @@ export default function PosPage() {
       amount: due,
       discount: discount,
       productNote: buildDebtProductNote(active.items),
-      items: active.items.map((it) => ({
-        productId: it.productId,
-        qty: Number(it.qty) || 1,
-        productUnitId: it.unitId != null && Number(it.unitId) > 0 ? it.unitId : null,
-        name: it.name,
-        unitName: it.unitName,
-        unitFactor: it.unitFactor,
-        unitPrice: sellPrice(it),
-      })),
+      items: active.items.map(posDebtSaleItem),
       note: active.note || null,
     }
     savePosPendingDebt(debtNavState)
     navigate('/debts/new', { state: debtNavState })
+  }
+
+  function showCheckoutError(message) {
+    setError(message)
+    toast.error(message)
   }
 
   function assertCartSellPrices() {
@@ -1193,7 +1176,7 @@ export default function PosPage() {
     for (const it of active.items) {
       const price = sellPrice(it)
       if (!isSellPriceValid(price)) {
-        setError(`«${it.name}»: ${sellPriceError(price)}`)
+        showCheckoutError(`«${it.name}»: ${sellPriceError(price)}`)
         return false
       }
     }
@@ -1202,7 +1185,7 @@ export default function PosPage() {
 
   async function checkout() {
     if (!active || active.items.length === 0) {
-      setError('Chưa có hàng trong hóa đơn')
+      showCheckoutError('Chưa có hàng trong hóa đơn')
       return
     }
     if (!assertCartSellPrices()) return
@@ -1223,25 +1206,25 @@ export default function PosPage() {
         paidAmount = 0
         paymentMethod = 'DEBT'
         if (!active.customerName?.trim()) {
-          setError('Bán nợ cần nhập tên khách hàng')
+          showCheckoutError('Bán nợ cần nhập tên khách hàng')
           setBusy(false)
           return
         }
         const fullDebtError = debtAmountError(due)
         if (fullDebtError) {
-          setError(fullDebtError)
+          showCheckoutError(fullDebtError)
           setBusy(false)
           return
         }
       } else if (debtAmount > 0) {
         if (!active.customerName?.trim()) {
-          setError('Còn thiếu tiền — cần chọn khách để ghi nợ')
+          showCheckoutError('Còn thiếu tiền — cần chọn khách để ghi nợ')
           setBusy(false)
           return
         }
         const partialDebtError = debtAmountError(debtAmount)
         if (partialDebtError) {
-          setError(partialDebtError)
+          showCheckoutError(partialDebtError)
           setBusy(false)
           return
         }
@@ -1299,11 +1282,10 @@ export default function PosPage() {
       })
       resetBarcodeSearch()
     } catch (e) {
-      setError(
-        e.network || e.serverError
-          ? `${e.message}. Giỏ hàng vẫn còn — bấm Thanh toán lại, hệ thống không tạo trùng hóa đơn.`
-          : e.message || 'Thanh toán thất bại',
-      )
+      const message = e.network || e.serverError
+        ? `${e.message}. Giỏ hàng vẫn còn — bấm Thanh toán lại, hệ thống không tạo trùng hóa đơn.`
+        : e.message || 'Thanh toán thất bại'
+      showCheckoutError(message)
     } finally {
       setBusy(false)
     }
@@ -1429,7 +1411,7 @@ export default function PosPage() {
           >
             <ScanBarcode size={29} strokeWidth={2} aria-hidden />
           </button>
-          {showSuggest && q.trim() && (
+          {!missingScannedBarcode && showSuggest && q.trim() && (
             <div className="pos-suggest-panel">
               <div className="pos-suggest" role="listbox" aria-label="Gợi ý hàng hóa">
                 {suggest.length === 0 ? (
@@ -1491,8 +1473,9 @@ export default function PosPage() {
           {invoices.map((inv) => {
             const isActive = inv.key === activeKey
             const debtDraftOpen =
-              posDebtFormDraftExists(inv.key) ||
-              readPosPendingDebt()?.invoiceKey === inv.key
+              inv.paymentMethod === 'DEBT' && (
+                posDebtFormDraftExists(inv.key) || readPosPendingDebt()?.invoiceKey === inv.key
+              )
             return (
               <div
                 key={inv.key}
@@ -1541,28 +1524,7 @@ export default function PosPage() {
 
       <div className="pos-body">
         <section className="pos-cart">
-          {restoreBanner > 0 && unpaidDrafts.length > 0 && (
-            <div className="pos-restore-banner" role="status">
-              <span>
-                Đã khôi phục {unpaidDrafts.length} hóa đơn chưa thanh toán (lưu tạm trên máy)
-                {unpaidDrafts.length === 1
-                  ? ` — đang mở «${unpaidDrafts[0].title || 'Hóa đơn'}».`
-                  : `. Bấm «Mở hóa đơn» để chuyển tới tab còn hàng.`}
-              </span>
-              <span className="pos-restore-banner-actions">
-                {unpaidDrafts.length > 0 && (
-                  <button type="button" className="btn pos-restore-open" onClick={openFirstUnpaidDraft}>
-                    Mở hóa đơn
-                  </button>
-                )}
-                <button type="button" className="link-btn" onClick={() => setRestoreBanner(0)}>
-                  Đóng
-                </button>
-              </span>
-            </div>
-          )}
-          {error && <p className="pos-error">{error}</p>}
-          {!cartEmpty && <div className="pos-cart-tools">{noBarcodeButton}</div>}
+          {error && <InlineError clear={setError} className="pos-error">{error}</InlineError>}
           <div
             className="pos-cart-table-wrap"
             onMouseDown={() => {
@@ -1589,13 +1551,13 @@ export default function PosPage() {
               {(active?.items?.length ?? 0) > 0 && (
                 <thead>
                   <tr>
-                    <th className="pos-col-del" aria-label="Xóa dòng" />
-                    <th className="pos-col-stt">STT</th>
-                    <th className="pos-col-name">Tên hàng</th>
-                    <th className="pos-col-unit">đơn vị</th>
-                    <th className="pos-col-qty">số lượng</th>
-                    <th className="pos-col-price">Đơn giá</th>
-                    <th className="pos-col-total">Thành tiền</th>
+                    <th scope="col"><span>Xóa dòng</span></th>
+                    <th scope="col"><span>STT</span></th>
+                    <th scope="col"><span>Tên hàng</span></th>
+                    <th scope="col"><span>Đơn vị</span></th>
+                    <th scope="col"><span>Số lượng</span></th>
+                    <th scope="col"><span>Đơn giá</span></th>
+                    <th scope="col"><span>Thành tiền</span></th>
                   </tr>
                 </thead>
               )}
@@ -1622,8 +1584,11 @@ export default function PosPage() {
                       </button>
                     </td>
                     <td className="pos-col-stt">{idx + 1}</td>
-                    <td className="pos-col-name" title={it.name}>
-                      {it.name}
+                    <td className="pos-col-name">
+                      <div className="pos-line-product">
+                        {it.barcode && <span className="pos-line-code" title={it.barcode}>{it.barcode}</span>}
+                        <span className="pos-line-name" title={it.name}>{it.name}</span>
+                      </div>
                     </td>
                     <td className="pos-col-unit">
                       {(it.units || []).length > 1 ? (
@@ -1721,6 +1686,7 @@ export default function PosPage() {
                 ))}
               </tbody>
             </table>
+            {!cartEmpty && <div className="pos-cart-tools">{noBarcodeButton}</div>}
           </div>
 
           <NoBarcodePickerDialog
@@ -1872,9 +1838,9 @@ export default function PosPage() {
                     />
                   </label>
                   {!priceOk && (
-                    <p className="pos-price-error" role="alert">
+                    <InlineError className="pos-price-error" role="alert">
                       {sellPriceError(priceNow)}
-                    </p>
+                    </InlineError>
                   )}
                   <p className="muted pos-price-hint">
                     Chỉ nhận tiền làm tròn như 20,000 hoặc 20,500. Thành tiền = SL × đơn giá bán.
@@ -1966,7 +1932,7 @@ export default function PosPage() {
                 ['TRANSFER', 'Chuyển khoản'],
                 ['DEBT', 'Nợ'],
               ].map(([code, label]) => (
-                <label key={code} className="pos-pay-method">
+                <label key={code} className={`pos-pay-method${code === 'DEBT' ? ' is-debt' : ''}`}>
                   <input
                     type="radio"
                     name={`pay-${activeKey}`}
@@ -1981,7 +1947,7 @@ export default function PosPage() {
 
           <button
             type="button"
-            className="pos-checkout-btn"
+            className={`pos-checkout-btn${debtMode && !active?.amendSaleId ? ' pos-checkout-btn-debt' : ''}`}
             disabled={busy || !active?.items.length}
             onClick={checkout}
           >
@@ -1992,7 +1958,7 @@ export default function PosPage() {
                 <Banknote size={22} strokeWidth={2.25} aria-hidden />
                 Cập nhật hóa đơn
               </>
-            ) : (active?.paymentMethod || 'CASH') === 'DEBT' ? (
+            ) : debtMode ? (
               <>
                 <NotebookPen size={22} strokeWidth={2.25} aria-hidden />
                 GHI NỢ
@@ -2006,6 +1972,16 @@ export default function PosPage() {
           </button>
         </aside>
       </div>
+
+      {missingScannedBarcode && (
+        <MissingBarcodeDialog
+          barcode={missingScannedBarcode}
+          onClose={closeMissingBarcode}
+          onAdd={() => navigate('/products/new', {
+            state: { fromPos: true, resumeInvoiceKey: active?.key, barcode: missingScannedBarcode },
+          })}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmDebt}
@@ -2034,8 +2010,7 @@ export default function PosPage() {
       >
         {confirmCloseTab && (
           <p className="pos-close-tab-message">
-            Đóng <strong>{confirmCloseTab.title}</strong> sẽ xóa nháp hàng trên máy (không tạo hóa
-            đơn / không thanh toán). Bạn có chắc muốn đóng không?
+            <strong>{confirmCloseTab.title}</strong> đang có sản phẩm chưa thanh toán. Bạn vẫn muốn xóa chứ?
           </p>
         )}
       </ConfirmDialog>
@@ -2092,6 +2067,7 @@ function formatReceiptDate(d) {
 
 function SalePrintPreview({ sale, customerName, onClose, onPrint }) {
   const printedAt = useMemo(() => new Date(), [])
+  const note = sale.note?.trim()
   return (
     <div className="print-preview-backdrop">
       <div className="print-preview-card">
@@ -2168,6 +2144,9 @@ function SalePrintPreview({ sale, customerName, onClose, onPrint }) {
                 </div>
               )}
             </div>
+            {note && (
+              <p className="receipt-note"><strong>Ghi chú:</strong> {note}</p>
+            )}
             <p className="receipt-thanks">Cảm ơn quý khách!</p>
           </div>
         </div>

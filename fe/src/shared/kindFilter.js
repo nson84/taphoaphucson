@@ -1,4 +1,4 @@
-/** Chọn đúng một: cá nhân | công ty | cả hai (mặc định). */
+/** Chọn đúng một: cá nhân | xưởng | cả hai (mặc định). */
 export const KIND_FILTER_ALL = 'ALL'
 export const KIND_FILTER_PERSONAL = 'PERSONAL'
 export const KIND_FILTER_COMPANY = 'COMPANY'

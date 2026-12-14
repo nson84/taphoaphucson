@@ -4,6 +4,7 @@ import { api } from '../../shared/api'
 import { formatCustomerDisplayName } from '../../shared/customerName'
 import { formatMoney } from '../../shared/format'
 import Pagination from '../../shared/Pagination'
+import InlineError from '../../shared/InlineError'
 
 export default function CustomerListPage() {
   const [q, setQ] = useState('')
@@ -35,7 +36,7 @@ export default function CustomerListPage() {
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
-      {error && <p className="error">{error}</p>}
+      {error && <InlineError className="error">{error}</InlineError>}
       <div className="table-wrap">
         <table>
           <thead>

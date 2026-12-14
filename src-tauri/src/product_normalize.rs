@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use tauri::State;
 
 static LEADING_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+[A-Za-z]?\d*_+").unwrap());
+static LEADING_BARCODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{8,14}\s*[-–—]\s*").unwrap());
 static LEADING_SKU_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{2,}[A-Za-z]{0,4}\s+").unwrap());
 static MODEL_CODE_TAIL: LazyLock<Regex> =
@@ -23,6 +25,9 @@ static DATE_TAIL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\s+(date|hsd|exp|nsx)\b.*$").unwrap());
 static PACK_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s*[-–—]\s*(tuýp|tuyp|lớn|nhỏ|chai|gói|hộp|thùng|lốc|lon|túi|bịch|hũ|vpd|loại|size)\b.*$").unwrap()
+});
+static CASE_PACK_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\s+[0-9]+\s*(?:t|thùng)\s+[0-9]+\s*(?:[\\/]\s*)?(?:gói|hộp|lốc|lon|chai|túi|bịch|hũ|cái)\s*$").unwrap()
 });
 static BUY_PROMO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bmua\s*\d+\s*(tặng\s*)?\d*\b").unwrap());
@@ -869,12 +874,14 @@ pub(crate) fn shorten(raw: &str) -> String {
     }
     let mut stripped = false;
     for (rule, replacement, tail) in [
+        (&*LEADING_BARCODE, "", false),
         (&*LEADING_CODE, "", false),
         (&*LEADING_SKU_PREFIX, "", false),
         (&*PROMO_BRACKET, " ", false),
         (&*VARIANT_BRACKET, " ", false),
         (&*DATE_TAIL, "", true),
         (&*PACK_TAIL, "", true),
+        (&*CASE_PACK_TAIL, "", true),
         (&*BUY_PROMO, " ", false),
         (&*GIFT_TAIL, "", true),
     ] {
@@ -1061,6 +1068,15 @@ pub(crate) async fn preview_product_normalize(
     limit: i32,
     category: Option<String>,
 ) -> Result<Preview, String> {
+    preview_for_session(&state, token, limit, category)
+}
+
+pub(crate) fn preview_for_session(
+    state: &PreviewState,
+    token: String,
+    limit: i32,
+    category: Option<String>,
+) -> Result<Preview, String> {
     state.with_session(&token, |db| {
         preview(db, limit.clamp(1, 10_000) as usize, category.as_deref())
             .map_err(|_| "Không thể xem trước chuẩn hóa hàng hóa".into())
@@ -1070,6 +1086,14 @@ pub(crate) async fn preview_product_normalize(
 #[tauri::command]
 pub(crate) async fn preview_apply_product_normalize(
     state: State<'_, PreviewState>,
+    token: String,
+    pin: String,
+) -> Result<Counts, String> {
+    apply_for_session(&state, token, pin)
+}
+
+pub(crate) fn apply_for_session(
+    state: &PreviewState,
     token: String,
     pin: String,
 ) -> Result<Counts, String> {
@@ -1083,6 +1107,19 @@ pub(crate) async fn preview_apply_product_normalize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_imported_barcode_and_case_quantity_but_keeps_weight() {
+        let expected = "Bún giò heo vifon 65gr";
+        for name in [
+            "8935311110808- Bún Giò Heo Vifon 65gr 1t 30 Gói",
+            "8935311110808 — Bún Giò Heo Vifon 65GR 1 Thùng 30\\\nGói",
+        ] {
+            assert_eq!(shorten(name), expected);
+        }
+        assert_eq!(shorten(expected), expected);
+        assert_eq!(shorten("Chậu nhựa 3T6 Thái"), "Chậu nhựa 3T6 Thái");
+    }
 
     #[test]
     fn preview_does_not_write_and_apply_preserves_stock_and_price() {

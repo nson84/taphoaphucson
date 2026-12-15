@@ -142,3 +142,39 @@
     transform: none;
   }
 }
+
+.auth-card--login .auth-session-message {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.auth-card--login .auth-remember-login {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.auth-card--login .auth-remember-login input {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.auth-card--login .auth-remember-login input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

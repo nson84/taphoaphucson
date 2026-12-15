@@ -235,11 +235,7 @@ export default function LoginPage() {
               <span className="auth-label">Mã khôi phục</span>
               <input name="archiveCode" type="password" required maxLength={115} autoComplete="off" />
             </label>
-            {setup === false && tauriInvoke() && <label>
-            <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} />
-            Ghi nhớ đăng nhập trên máy này
-          </label>}
-          {error && <InlineError className="error" role="alert">{error}</InlineError>}
+            {error && <InlineError className="error" role="alert">{error}</InlineError>}
             {restoredProfile && <p role="status">{profileSelected
               ? webPreview
                 ? 'Đã chọn hồ sơ. Khởi động lại máy chủ web rồi đăng nhập bằng tài khoản trong bản sao lưu.'
@@ -264,7 +260,7 @@ export default function LoginPage() {
         <LoginHeader />
         <div className="auth-card-body">
           <h1>{setup ? 'Thiết lập mã PIN' : 'Đăng nhập'}</h1>
-          {!setup && returnTo && <p role="status">Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại để tiếp tục.</p>}
+          {!setup && returnTo && <p className="auth-session-message" role="status">Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại để tiếp tục.</p>}
           {setup ? (
             <label className="auth-field">
               <span className="auth-label">PIN (4–8 chữ số)</span>
@@ -310,9 +306,9 @@ export default function LoginPage() {
             </>
           )}
 
-          {setup === false && tauriInvoke() && <label>
+          {setup === false && tauriInvoke() && <label className="auth-remember-login">
             <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} />
-            Ghi nhớ đăng nhập trên máy này
+            <span>Ghi nhớ đăng nhập trên máy này</span>
           </label>}
           {error && <InlineError className="error" role="alert">{error}</InlineError>}
 

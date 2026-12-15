@@ -57,14 +57,28 @@ export default function NoBarcodePickerDialog({
     let cancelled = false
     setLoading(true)
     setError('')
-    api(
-      `/api/products?q=${encodeURIComponent(query)}&codeType=nobarcode&activeOnly=true&page=0&size=40`,
-      { inlineErrors: true },
-    )
-      .then((res) => {
-        if (cancelled) return
-        setItems(res?.content || [])
-      })
+    async function loadItems() {
+      const visible = []
+      const size = 40
+      let page = 0
+      let totalPages = 1
+      while (!cancelled && visible.length < size && page < totalPages) {
+        const result = await api(
+          `/api/products?q=${encodeURIComponent(query)}&codeType=nobarcode&activeOnly=true&page=${page}&size=${size}`,
+          { inlineErrors: true },
+        )
+        for (const product of result?.content || []) {
+          // Older records can mark a retail barcode as having no physical barcode.
+          const internalBarcode = /^29[0-9]{11}$/.test(product.barcode)
+          if (!product.realBarcode || internalBarcode) visible.push(product)
+        }
+        totalPages = result?.totalPages ?? 1
+        page += 1
+      }
+      if (!cancelled) setItems(visible.slice(0, size))
+    }
+
+    loadItems()
       .catch((e) => {
         if (cancelled) return
         setItems([])

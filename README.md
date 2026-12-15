@@ -12,6 +12,11 @@ Cần Node.js, Rust toolchain MSVC và WebView2.
 
 Script in đường dẫn tới file thực thi. Nếu Node đã có dependency, có thể dùng `-SkipFrontendRestore`.
 
+Để bản EXE dùng hồ sơ web trên cùng máy, build với `-UseWebProfile`. Script dùng
+`PHUC_SON_WEB_PROFILE` nếu đã đặt, hoặc dùng `src-tauri/target/web-pos-preview`.
+Bản web và EXE mở luân phiên vì cùng khóa hồ sơ SQLite. Hãy dừng máy chủ web
+trước khi mở EXE, rồi đóng EXE trước khi chạy lại web.
+
 ## Chạy bản web trên máy
 
 ```powershell

@@ -562,6 +562,7 @@ pub(crate) fn list_backups(
             .into_iter()
             .map(|filename| {
                 let r2_status = match (&config, store) {
+                    (Ok(Some(config)), Some(store)) if config.expired(&paths.root, store, &filename) => "expired",
                     (Ok(Some(config)), Some(store))
                         if config.synced(&paths.root, store, &filename) =>
                     {
@@ -578,6 +579,53 @@ pub(crate) fn list_backups(
             })
             .collect())
     })
+}
+
+#[tauri::command]
+pub(crate) async fn preview_list_r2_backups(
+    state: State<'_, PreviewState>,
+    paths: State<'_, BackupPaths>,
+    token: String,
+) -> Result<Vec<String>, String> {
+    list_r2_backups(&state, &paths, token).await
+}
+
+pub(crate) async fn list_r2_backups(state: &PreviewState, paths: &BackupPaths, token: String) -> Result<Vec<String>, String> {
+    let store = state.with_session(&token, |db| Ok(store_id(db, false).ok()))?;
+    let paths = paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        match (backup_r2::Config::load(&paths.root)?, store) {
+            (Some(config), Some(store)) => config.list_archives(store),
+            _ => Ok(Vec::new()),
+        }
+    }).await.map_err(|_| "Không thể đọc danh sách R2".to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn preview_sync_r2(
+    state: State<'_, PreviewState>,
+    paths: State<'_, BackupPaths>,
+    token: String,
+) -> Result<(), String> {
+    sync_r2(&state, &paths, token).await
+}
+
+pub(crate) async fn sync_r2(state: &PreviewState, paths: &BackupPaths, token: String) -> Result<(), String> {
+    let entries = list_backups(state, paths, token.clone())?;
+    let store = state.with_session(&token, |db| store_id(db, false))?;
+    let paths = paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = backup_r2::Config::load(&paths.root)?.ok_or("Chưa cấu hình R2")?;
+        let mut pending = entries.into_iter().filter(|item| item.r2_status == "pending").peekable();
+        if pending.peek().is_none() {
+            let _guard = paths.cloud_operation.try_lock().map_err(|_| "Đang có tác vụ R2. Hãy thử lại.")?;
+            config.retain_latest(&paths.root, store)?;
+        }
+        for item in pending {
+            paths.sync_cloud(Some(&item.filename))?;
+        }
+        Ok(())
+    }).await.map_err(|_| "Không thể chạy đồng bộ R2".to_string())?
 }
 
 #[tauri::command]

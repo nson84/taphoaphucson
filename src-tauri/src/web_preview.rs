@@ -126,6 +126,10 @@ fn dispatch(state: &preview_ipc::PreviewState, storage: &WebStorage, mut request
         #[cfg(windows)]
         "preview_test_r2" => call!(async backup_ipc::test_r2; &storage.backups, "token"),
         #[cfg(windows)]
+        "preview_sync_r2" => call!(async backup_ipc::sync_r2; &storage.backups, "token"),
+        #[cfg(windows)]
+        "preview_list_r2_backups" => call!(async backup_ipc::list_r2_backups; &storage.backups, "token"),
+        #[cfg(windows)]
         "preview_save_r2" => call!(async backup_ipc::save_r2; &storage.backups, "token", "credentials"),
         #[cfg(windows)]
         "preview_first_restore_folder" => call!(backup_ipc::first_restore_folder; &storage.backups),

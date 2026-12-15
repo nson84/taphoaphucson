@@ -124,6 +124,10 @@ export async function tauriApi(invoke, path, request, token) {
     }
     case 'GET /api/settings/backup/r2':
       return invoke('preview_r2_configured', { token: token ?? '' })
+    case 'GET /api/settings/backup/r2/files':
+      return invoke('preview_list_r2_backups', { token: token ?? '' })
+    case 'POST /api/settings/backup/r2/sync':
+      return invoke('preview_sync_r2', { token: token ?? '' })
     case 'POST /api/settings/backup/r2/test':
       return invoke('preview_test_r2', { token: token ?? '' })
     case 'PUT /api/settings/backup/r2': {

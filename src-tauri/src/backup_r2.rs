@@ -12,6 +12,22 @@ use zeroize::Zeroizing;
 const CONFIG_FILE: &str = "backup-r2.dpapi";
 const CONFIG_MAGIC: &str = "PHUC-SON-R2-V1";
 const MAX_CONFIG: u64 = 8192;
+const R2_BACKUP_LIMIT: usize = 50;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObjectPage {
+    #[serde(default)]
+    contents: Vec<ListedObject>,
+    is_truncated: bool,
+    next_continuation_token: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ListedObject {
+    key: String,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +206,7 @@ impl Config {
             .ok_or("Tên bản sao lưu không hợp lệ")?;
         let receipt = self.receipt(root, store, name);
         if self.synced(root, store, name) {
-            return Ok(());
+            return self.retain_latest(root, store);
         }
         let result = self.upload(archive, store, name);
         if result.is_err() {
@@ -204,7 +220,62 @@ impl Config {
                     .open(&receipt)?;
                 file.sync_all()
             })
-            .map_err(|_| "Đã xác minh bản trên R2 nhưng chưa ghi được trạng thái".to_string())
+            .map_err(|_| "Đã xác minh bản trên R2 nhưng chưa ghi được trạng thái".to_string())?;
+        self.retain_latest(root, store)
+    }
+
+    pub(crate) fn expired(&self, root: &Path, store: Uuid, name: &str) -> bool {
+        fs::metadata(self.receipt(root, store, name)).is_ok_and(|file| file.len() == 1)
+    }
+
+    pub(crate) fn list_archives(&self, store: Uuid) -> Result<Vec<String>, String> {
+        let prefix = format!("phuc-son/{store_simple}/phuc-son-", store_simple = store.simple());
+        let folder = format!("phuc-son/{}/", store.simple());
+        let base = format!("https://{}.r2.cloudflarestorage.com/{}", self.account, self.bucket);
+        let mut token: Option<String> = None;
+        let mut names = Vec::new();
+        // Never prune against an incomplete or invalid inventory.
+        for _ in 0..100 {
+            // Windows curl 8.0 signs the URL before appending --url-query values.
+            let url = list_archive_url(&base, &prefix, token.as_deref());
+            let mut command = self.curl(&url);
+            command.args(["--max-filesize", "2097152"]).stdout(Stdio::piped());
+            let output = self.spawn(command).and_then(Child::wait_with_output)
+                .map_err(|_| "Không đọc được danh sách bản sao R2")?;
+            if !output.status.success() || output.stdout.len() > 2_097_152 {
+                return Err("Không đọc được danh sách bản sao R2".into());
+            }
+            let xml = std::str::from_utf8(&output.stdout).map_err(|_| "Danh sách R2 không hợp lệ")?;
+            let page: ObjectPage = quick_xml::de::from_str(xml).map_err(|_| "Danh sách R2 không hợp lệ")?;
+            names.extend(page.contents.into_iter().filter_map(|object| {
+                let name = object.key.strip_prefix(&folder)?;
+                is_timestamped_backup(name).then(|| name.to_owned())
+            }));
+            if !page.is_truncated {
+                return Ok(names);
+            }
+            let next = page.next_continuation_token.filter(|value| !value.is_empty() && value.len() <= 4096);
+            if next.is_none() || next == token {
+                return Err("Danh sách R2 thiếu trang tiếp theo".into());
+            }
+            token = next;
+        }
+        Err("Danh sách bản sao R2 vượt giới hạn kiểm tra".into())
+    }
+
+    pub(crate) fn retain_latest(&self, root: &Path, store: Uuid) -> Result<(), String> {
+        for name in expired_backups(self.list_archives(store)?) {
+                    let mut command = self.curl(&self.object_url(store, &name));
+                    command.args(["--request", "DELETE"]).stdout(Stdio::null());
+                    if !self.spawn(command).and_then(|mut child| child.wait()).is_ok_and(|status| status.success()) {
+                        return Err("Không dọn được bản sao R2 cũ. Kiểm tra quyền xóa của khóa truy cập.".into());
+                    }
+                    let receipt = self.receipt(root, store, &name);
+                    if receipt.is_file() {
+                        fs::write(receipt, b"1").map_err(|_| "Không cập nhật được trạng thái bản sao R2 cũ")?;
+                    }
+        }
+        Ok(())
     }
 
     fn upload(&self, archive: &Path, store: Uuid, name: &str) -> io::Result<()> {
@@ -323,6 +394,42 @@ impl Config {
     }
 }
 
+fn encode_query(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+fn list_archive_url(base: &str, prefix: &str, token: Option<&str>) -> String {
+    let prefix = encode_query(prefix);
+    match token {
+        Some(value) => format!("{base}?continuation-token={}&list-type=2&prefix={prefix}", encode_query(value)),
+        None => format!("{base}?list-type=2&prefix={prefix}"),
+    }
+}
+
+fn expired_backups(mut names: Vec<String>) -> impl Iterator<Item = String> {
+    names.sort_unstable();
+    names.dedup();
+    let remove = names.len().saturating_sub(R2_BACKUP_LIMIT);
+    names.into_iter().take(remove)
+}
+
+fn is_timestamped_backup(name: &str) -> bool {
+    let Some(stem) = name.strip_prefix("phuc-son-").and_then(|s| s.strip_suffix(".psbak")) else { return false; };
+    let parts: Vec<_> = stem.split('-').collect();
+    matches!(parts.as_slice(), [date, time, id] if date.len() == 8 && time.len() == 6 && id.len() == 32
+        && date.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit())
+        && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn config_error() -> String {
     "Không thể đọc hoặc lưu cấu hình R2 đã bảo vệ trên Windows".into()
 }
@@ -365,6 +472,27 @@ fn hash_exact(mut input: impl Read, size: u64) -> io::Result<sha2::digest::Outpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_query_is_encoded_in_the_signed_url() {
+        assert_eq!(list_archive_url("https://example.com/bucket", "phuc-son/a/", None),
+            "https://example.com/bucket?list-type=2&prefix=phuc-son%2Fa%2F");
+        assert_eq!(list_archive_url("https://example.com/bucket", "phuc-son/a/", Some("x+/=&")),
+            "https://example.com/bucket?continuation-token=x%2B%2F%3D%26&list-type=2&prefix=phuc-son%2Fa%2F");
+    }
+
+    #[test]
+    fn limits_only_timestamped_backup_names_to_fifty() {
+        let names: Vec<_> = (0..51).rev().map(|second| format!("phuc-son-20261214-0100{second:02}-{:032x}.psbak", 1)).collect();
+        assert!(names.iter().all(|name| is_timestamped_backup(name)));
+        assert!(!is_timestamped_backup("other-20261214-010000-x.psbak"));
+        let oldest: Vec<_> = expired_backups(names.clone()).collect();
+        assert_eq!(oldest, vec![names[50].clone()]);
+        let page: ObjectPage = quick_xml::de::from_str("<ListBucketResult xmlns='http://s3.amazonaws.com/doc/2006-03-01/'><IsTruncated>true</IsTruncated><Contents><Key>phuc-son/test</Key></Contents><NextContinuationToken>a&amp;b</NextContinuationToken></ListBucketResult>").unwrap();
+        assert!(page.is_truncated);
+        assert_eq!(page.contents[0].key, "phuc-son/test");
+        assert_eq!(page.next_continuation_token.as_deref(), Some("a&b"));
+    }
 
     #[test]
     fn validates_r2_destination_and_exact_payload_size() {

@@ -47,6 +47,7 @@ export default function LoginPage() {
   const returnTo = searchParams.get('returnTo')
   const [username, setUsername] = useState(() => tauriInvoke() ? '' : 'admin')
   const [password, setPassword] = useState(() => tauriInvoke() ? '' : '123456')
+  const [rememberLogin, setRememberLogin] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -73,6 +74,21 @@ export default function LoginPage() {
     return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    const invoke = tauriInvoke()
+    if (!invoke || setup !== false) return
+    let active = true
+    invoke('load_remembered_login').then((saved) => {
+      if (active && saved) {
+        setUsername((current) => current || saved.username)
+        setPassword((current) => current || saved.password)
+      }
+    }).catch(() => {
+      if (active) setError('Không đọc được thông tin đăng nhập đã lưu.')
+    })
+    return () => { active = false }
+  }, [setup])
+
   async function onSubmit(e) {
     e.preventDefault()
     setError('')
@@ -89,6 +105,12 @@ export default function LoginPage() {
         await login('admin', '123456')
       } else {
         await login(username, password)
+        const invoke = tauriInvoke()
+        if (invoke) {
+          await invoke('save_remembered_login', {
+            login: rememberLogin ? { username, password } : null,
+          }).catch(() => window.alert('Đã đăng nhập, nhưng không cập nhật được thông tin ghi nhớ.'))
+        }
       }
       let destination = '/'
       if (returnTo?.startsWith('/') && URL.canParse(returnTo, window.location.origin)) {
@@ -213,7 +235,11 @@ export default function LoginPage() {
               <span className="auth-label">Mã khôi phục</span>
               <input name="archiveCode" type="password" required maxLength={115} autoComplete="off" />
             </label>
-            {error && <InlineError className="error" role="alert">{error}</InlineError>}
+            {setup === false && tauriInvoke() && <label>
+            <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} />
+            Ghi nhớ đăng nhập trên máy này
+          </label>}
+          {error && <InlineError className="error" role="alert">{error}</InlineError>}
             {restoredProfile && <p role="status">{profileSelected
               ? webPreview
                 ? 'Đã chọn hồ sơ. Khởi động lại máy chủ web rồi đăng nhập bằng tài khoản trong bản sao lưu.'
@@ -284,6 +310,10 @@ export default function LoginPage() {
             </>
           )}
 
+          {setup === false && tauriInvoke() && <label>
+            <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} />
+            Ghi nhớ đăng nhập trên máy này
+          </label>}
           {error && <InlineError className="error" role="alert">{error}</InlineError>}
 
           <button type="submit" className="auth-submit" disabled={loading || setup === null}>

@@ -14,6 +14,8 @@ mod backup_ipc;
 #[cfg(windows)]
 mod backup_key;
 #[cfg(windows)]
+mod remembered_login;
+#[cfg(windows)]
 mod backup_r2;
 mod bank_qr;
 mod bootstrap;
@@ -103,7 +105,16 @@ fn main() {
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let preview_path = dir.join("migration-preview.sqlite3");
+            let preview_path = match option_env!("PHUC_SON_DESKTOP_WEB_PROFILE") {
+                Some(root) => {
+                    let path = std::path::Path::new(root).join("preview.sqlite3");
+                    if !path.is_absolute() || !path.is_file() {
+                        return Err("Không tìm thấy file SQLite của hồ sơ web đã chọn".into());
+                    }
+                    path
+                }
+                None => dir.join("migration-preview.sqlite3"),
+            };
             #[cfg(debug_assertions)]
             let preview_path = match std::env::var_os("PHUC_SON_TEST_DB") {
                 Some(path) => {
@@ -159,6 +170,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             preview_ipc::preview_login,
+            #[cfg(windows)]
+            remembered_login::load_remembered_login,
+            #[cfg(windows)]
+            remembered_login::save_remembered_login,
             preview_ipc::preview_setup_available,
             preview_ipc::preview_setup,
             preview_ipc::preview_username,
@@ -208,6 +223,10 @@ fn main() {
             backup_ipc::preview_r2_configured,
             #[cfg(windows)]
             backup_ipc::preview_test_r2,
+            #[cfg(windows)]
+            backup_ipc::preview_sync_r2,
+            #[cfg(windows)]
+            backup_ipc::preview_list_r2_backups,
             #[cfg(windows)]
             backup_ipc::preview_save_r2,
             #[cfg(windows)]

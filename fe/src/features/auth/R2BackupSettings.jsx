@@ -3,7 +3,7 @@ import { api } from '../../shared/api'
 import { ToastViewport, useToast } from '../../shared/ToastContext'
 import InlineError from '../../shared/InlineError'
 
-export default function R2BackupSettings() {
+export default function R2BackupSettings({ children, onSaved }) {
   const toast = useToast()
   const [configured, setConfigured] = useState(null)
   const [saved, setSaved] = useState(null)
@@ -78,11 +78,14 @@ export default function R2BackupSettings() {
       setConfigured(true)
       setEditing(false)
       toast.success('Đã lưu cấu hình Cloudflare R2.')
+      await onSaved?.()
     } catch (err) {
       setError(err?.message || String(err))
       toast.error(err?.message || String(err))
     } finally {
-      form.elements.namedItem('secretAccessKey').value = ''
+      fields.delete('secretAccessKey')
+      const secretInput = form.elements.namedItem('secretAccessKey')
+      if (secretInput) secretInput.value = ''
       setBusy(false)
     }
   }
@@ -98,8 +101,9 @@ export default function R2BackupSettings() {
         </p>
         <div className="actions">
           <button type="button" className="ghost" disabled={busy || testing || (configured === null && !error)} onClick={() => { setError(''); setEditing(true) }} aria-haspopup="dialog">
-            Cấu hình Cloudflare R2
+            Cấu hình R2
           </button>
+          {children}
           {configured && (
             <button type="button" disabled={busy || testing} onClick={testConnection}>
               {testing ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}
@@ -118,7 +122,7 @@ export default function R2BackupSettings() {
             </label>
             <label className="field">
               <span className="field-label">Bucket</span>
-              <input name="bucket" required maxLength={63} pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" defaultValue={saved?.bucket || ''} placeholder="phuc-son" />
+              <input name="bucket" required maxLength={63} pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" defaultValue={saved?.bucket || 'phuc-son'} placeholder="phuc-son" />
             </label>
             <label className="field">
               <span className="field-label">Access Key ID</span>

@@ -3,7 +3,8 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
     [switch] $Offline,
-    [switch] $SkipFrontendRestore
+    [switch] $SkipFrontendRestore,
+    [switch] $UseWebProfile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,12 +57,26 @@ $buildArgs = @(
 if ($Configuration -eq 'Release') { $buildArgs += '--release' }
 if ($Offline) { $buildArgs += '--offline' }
 
+$previousDesktopProfile = $env:PHUC_SON_DESKTOP_WEB_PROFILE
+if ($UseWebProfile) {
+    $webProfile = $env:PHUC_SON_WEB_PROFILE
+    if (-not $webProfile) { $webProfile = Join-Path $targetDir 'web-pos-preview' }
+    if (-not [IO.Path]::IsPathFullyQualified($webProfile) -or
+        -not (Test-Path -LiteralPath (Join-Path $webProfile 'preview.sqlite3') -PathType Leaf)) {
+        throw 'The existing web profile must contain preview.sqlite3 and use an absolute path.'
+    }
+    $env:PHUC_SON_DESKTOP_WEB_PROFILE = $webProfile
+} else {
+    $env:PHUC_SON_DESKTOP_WEB_PROFILE = $null
+}
+
 Push-Location $tauri
 try {
     & $cargo @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Rust/Tauri build failed.' }
 } finally {
     Pop-Location
+    $env:PHUC_SON_DESKTOP_WEB_PROFILE = $previousDesktopProfile
 }
 
 $profile = $Configuration.ToLowerInvariant()

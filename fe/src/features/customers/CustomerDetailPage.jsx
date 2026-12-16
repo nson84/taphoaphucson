@@ -18,6 +18,7 @@ import ExpandableTextCell from '../../shared/ExpandableTextCell'
 import Pagination from '../../shared/Pagination'
 import WaitingPaymentDialog from '../../shared/WaitingPaymentDialog'
 import InlineError from '../../shared/InlineError'
+import DebtPdfButton from '../debts/DebtPdfButton'
 
 /** Phân bổ số tiền trả vào các khoản còn nợ nhỏ nhất trước. */
 function allocatePayAmount(unpaidDebts, amount) {
@@ -411,6 +412,7 @@ export default function CustomerDetailPage() {
           </p>
         </div>
         <div className="panel-actions">
+          <DebtPdfButton customer={customer} paid={inTrash} />
           <button
             type="button"
             className="btn"

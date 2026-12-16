@@ -14,6 +14,7 @@ import Pagination from '../../shared/Pagination'
 import KindFilterSelect from '../../shared/KindFilterSelect'
 import { KIND_FILTER_ALL, appendKindFilterQueryParams, customerSuggestUrl } from '../../shared/kindFilter'
 import InlineError from '../../shared/InlineError'
+import DebtPdfButton from '../debts/DebtPdfButton'
 
 const PAGE_SIZE = 20
 
@@ -122,6 +123,7 @@ export default function SummaryPage() {
           <h1 className="summary-page-title">Danh sách nợ &amp; ghi nợ</h1>
         </div>
         <div className="panel-actions">
+          <DebtPdfButton />
           <Link className="btn btn-create" to="/debts/new">
             <Plus size={18} strokeWidth={2.25} aria-hidden />
             Tạo nợ

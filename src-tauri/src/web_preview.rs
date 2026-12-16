@@ -358,6 +358,33 @@ mod tests {
     }
 
     #[test]
+    fn web_updates_debt_customer_note_and_amount_in_steps_of_500_dong() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::migrate(&mut db).unwrap();
+        seed(&mut db).unwrap();
+        let state = preview_ipc::PreviewState::new(db);
+        let call = |command: &str, args| {
+            dispatch(&state, &test_storage(), Request { id: 1, command: command.into(), args })
+        };
+        let token = call("preview_login", json!({"username":"admin","password":"123456"})).unwrap();
+        let mut input = json!({
+            "debtType": "PERSONAL", "customerName": "Khách ban đầu", "pickerName": "An",
+            "amount": 2_000, "productNote": "Ghi chú cũ", "occurredAt": "2026-01-01T10:00:00",
+        });
+        let created = call("preview_create_debt", json!({"token": token, "input": input})).unwrap();
+        let id = &created["id"];
+        input["customerName"] = json!("Khách đã sửa");
+        input["productNote"] = json!("Ghi chú mới");
+        input["amount"] = json!(2_500);
+        call("preview_update_debt", json!({"token": token, "id": id, "input": input})).unwrap();
+
+        let saved = call("preview_debt", json!({"token": token, "id": id})).unwrap();
+        assert_eq!(saved["customerName"], "Khách đã sửa");
+        assert_eq!(saved["productNote"], "Ghi chú mới");
+        assert_eq!(saved["amount"], "250000");
+    }
+
+    #[test]
     fn web_normalize_previews_and_applies_only_with_a_configured_pin() {
         let mut db = Connection::open_in_memory().unwrap();
         crate::migrate(&mut db).unwrap();

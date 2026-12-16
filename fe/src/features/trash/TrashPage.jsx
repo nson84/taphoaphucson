@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Eye, Search, X } from 'lucide-react'
+import { Eye } from 'lucide-react'
 import { api } from '../../shared/api'
 import {
   AMOUNT_SORT_DESC,
@@ -28,12 +28,28 @@ export default function TrashPage() {
   const suggestSeq = useRef(0)
 
   useEffect(() => {
+    let active = true
     api(
       `/api/trash?q=${encodeURIComponent(query)}&page=${page}&size=20&sort=${encodeURIComponent(amountSort)}`,
     )
-      .then(setSummary)
-      .catch((e) => setError(e.message))
+      .then((result) => {
+        if (!active) return
+        setSummary(result)
+        setError('')
+      })
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
+    return () => { active = false }
   }, [query, page, amountSort])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(draft.trim())
+      setPage(0)
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [draft])
 
   useEffect(() => {
     const q = draft.trim()
@@ -50,7 +66,6 @@ export default function TrashPage() {
         .then((res) => {
           if (seq !== suggestSeq.current) return
           setSuggestions(res.customers || [])
-          setShowSuggest(true)
         })
         .catch(() => {
           if (seq !== suggestSeq.current) return
@@ -60,7 +75,10 @@ export default function TrashPage() {
           if (seq === suggestSeq.current) setSuggestLoading(false)
         })
     }, 200)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      suggestSeq.current += 1
+    }
   }, [draft, amountSort])
 
   useEffect(() => {
@@ -78,15 +96,6 @@ export default function TrashPage() {
     setPage(0)
     setQuery(draft.trim())
     setShowSuggest(false)
-  }
-
-  function clearSearch() {
-    setDraft('')
-    setQuery('')
-    setPage(0)
-    setSuggestions([])
-    setShowSuggest(false)
-    setError('')
   }
 
   function pickSuggestion(customer) {
@@ -124,11 +133,15 @@ export default function TrashPage() {
               className="summary-search-input"
               placeholder="Tìm tên khách..."
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setShowSuggest(Boolean(e.target.value.trim()))
+              }}
               onFocus={() => {
                 if (suggestions.length > 0) setShowSuggest(true)
               }}
               autoComplete="off"
+              aria-label="Tìm tên khách"
               aria-autocomplete="list"
               aria-expanded={showSuggest}
             />
@@ -152,17 +165,9 @@ export default function TrashPage() {
               </ul>
             )}
           </div>
-          <button type="submit" className="btn btn-search">
-            <Search size={16} strokeWidth={2.25} aria-hidden />
-            Tìm kiếm
-          </button>
-          <button type="button" className="outline" onClick={clearSearch}>
-            <X size={16} strokeWidth={2.25} aria-hidden />
-            Xóa tìm kiếm
-          </button>
           <button
             type="button"
-            className="ghost amount-sort-btn"
+            className="btn-search amount-sort-btn"
             onClick={() => {
               setPage(0)
               setAmountSort((s) => toggleAmountSort(s))
@@ -187,14 +192,14 @@ export default function TrashPage() {
           </thead>
           <tbody>
             {(summary?.customers || []).map((c) => (
-              <tr key={c.id} className="row-paid">
+              <tr key={c.id}>
                 <td>{formatCustomerDisplayName(c.name, c.parentName, c.company)}</td>
                 <td>{formatParentRefLabel(c.parentName) || '—'}</td>
                 <td>
                   <span className="balance-paid">{formatMoney(c.balance)}</span>
                 </td>
                 <td>
-                  <Link className="btn btn-info" to={`/customers/${c.id}?from=trash`}>
+                  <Link className="btn" to={`/customers/${c.id}?from=trash`}>
                     <Eye size={15} strokeWidth={2} aria-hidden />
                     Chi tiết
                   </Link>

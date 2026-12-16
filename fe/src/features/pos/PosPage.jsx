@@ -2040,7 +2040,7 @@ export default function PosPage() {
               <button type="button" onClick={() => finishPostSale(true)}>
                 In hóa đơn
               </button>
-              <button type="button" className="ghost" onClick={() => finishPostSale(false)}>
+              <button type="button" className="danger" onClick={() => finishPostSale(false)}>
                 Hủy (không in)
               </button>
             </div>

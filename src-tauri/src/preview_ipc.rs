@@ -725,7 +725,6 @@ fn debt_request<'a>(
     input: &'a CreateDebtInput,
     occurred_at: &'a str,
     recorded_at: &'a str,
-    amount_step: i64,
 ) -> Result<debt_create::Request<'a>, String> {
     use debt_create::DebtType;
     let debt_type = match input.debt_type.as_str() {
@@ -739,13 +738,8 @@ fn debt_request<'a>(
     if input.amount > 10_000_000 {
         return Err("Số tiền nợ tối đa là 10,000,000 đ".into());
     }
-    if input.amount % amount_step != 0 {
-        return Err(if amount_step == 500 {
-            "Số tiền nợ phải là bội số của 500 đ"
-        } else {
-            "Số tiền nợ phải là bội số của 1,000 đ"
-        }
-        .into());
+    if input.amount % 500 != 0 {
+        return Err("Số tiền nợ phải là bội số của 500 đ".into());
     }
     Ok(debt_create::Request {
         debt_type,
@@ -786,7 +780,7 @@ pub(crate) fn debt_write_error(error: debt_create::Error, fallback: &str) -> Str
 fn create_debt(db: &mut Connection, input: CreateDebtInput) -> Result<CreatedDebt, String> {
     let recorded_at = shop_now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let occurred_at = debt_occurred_at(&input.occurred_at)?;
-    let request = debt_request(&input, &occurred_at, &recorded_at, 500)?;
+    let request = debt_request(&input, &occurred_at, &recorded_at)?;
     let (id, customer_id) = debt_create::create(db, request)
         .map_err(|error| debt_write_error(error, "Không thể tạo khoản nợ"))?;
     Ok(CreatedDebt {
@@ -856,7 +850,7 @@ fn create_debt_batch(
         }
         let row_error = |message| format!("Dòng {}: {message}", index + 1);
         let occurred_at = debt_occurred_at(&debt.occurred_at).map_err(row_error)?;
-        let request = debt_request(debt, &occurred_at, &recorded_at, 500).map_err(row_error)?;
+        let request = debt_request(debt, &occurred_at, &recorded_at).map_err(row_error)?;
         let created = debt_create::create_in(&tx, request)
             .map_err(|error| row_error(debt_write_error(error, "Không thể tạo khoản nợ")))?;
         first_created.get_or_insert(created);
@@ -895,7 +889,7 @@ pub(crate) fn update_debt(
             .map_err(|_| "Không tìm thấy khoản nợ".to_string())?;
         let now = shop_now().format("%Y-%m-%dT%H:%M:%S").to_string();
         let occurred_at = debt_occurred_at(&input.occurred_at)?;
-        let request = debt_request(&input, &occurred_at, &now, 1_000)?;
+        let request = debt_request(&input, &occurred_at, &now)?;
         debt_create::update(db, id, request)
             .map(DebtView::from)
             .map_err(|error| debt_write_error(error, "Không thể sửa khoản nợ"))

@@ -37,7 +37,7 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-fn validate(request: &Request<'_>, amount_step: i64) -> Result<String, Error> {
+fn validate(request: &Request<'_>) -> Result<String, Error> {
     let customer_name = normalize(request.customer_name);
     if customer_name.is_empty() || too_long(request.customer_name, 80) {
         return Err(Error::InvalidCustomer);
@@ -48,7 +48,7 @@ fn validate(request: &Request<'_>, amount_step: i64) -> Result<String, Error> {
     if request.picker_name.trim().is_empty() || too_long(request.picker_name, 80) {
         return Err(Error::InvalidPicker);
     }
-    if !(100_000..=1_000_000_000).contains(&request.amount) || request.amount % amount_step != 0 {
+    if !(100_000..=1_000_000_000).contains(&request.amount) || request.amount % 50_000 != 0 {
         return Err(Error::InvalidAmount);
     }
     if request
@@ -68,7 +68,7 @@ pub(crate) fn create(db: &mut Connection, request: Request<'_>) -> Result<(i64, 
 }
 
 pub(crate) fn create_in(tx: &Transaction<'_>, request: Request<'_>) -> Result<(i64, i64), Error> {
-    let customer_name = validate(&request, 50_000)?;
+    let customer_name = validate(&request)?;
     let customer_id = resolve_customer(
         tx,
         request.debt_type,
@@ -108,7 +108,7 @@ pub(crate) fn update(
     id: i64,
     request: Request<'_>,
 ) -> Result<crate::debt_read::Debt, Error> {
-    let name = validate(&request, 100_000)?;
+    let name = validate(&request)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let existing = crate::debt_read::get(&tx, id)?.ok_or(Error::NotFound)?;
     if existing.paid {
@@ -448,7 +448,14 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            update(&mut db, id, request()),
+            update(
+                &mut db,
+                id,
+                Request {
+                    amount: 125_000,
+                    ..request()
+                }
+            ),
             Err(Error::InvalidAmount)
         ));
         let edited = update(
@@ -457,14 +464,14 @@ mod tests {
             Request {
                 debt_type: DebtType::Company,
                 parent_name: Some("Chủ: Hà"),
-                amount: 200_000,
+                amount: 250_000,
                 ..request()
             },
         )
         .unwrap();
         assert_eq!(edited.customer_id, customer_id);
         assert_eq!(edited.parent_name.as_deref(), Some("Chủ: Hà"));
-        assert_eq!(edited.amount, 200_000);
+        assert_eq!(edited.amount, 250_000);
         db.execute("UPDATE debts SET paid=1 WHERE id=?1", [id])
             .unwrap();
         assert!(matches!(
@@ -480,7 +487,7 @@ mod tests {
         ));
         assert_eq!(
             crate::debt_read::get(&db, id).unwrap().unwrap().amount,
-            200_000
+            250_000
         );
     }
 
